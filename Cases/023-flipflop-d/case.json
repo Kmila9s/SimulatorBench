@@ -35,6 +35,5 @@
   ],
   "timeScale": "NS",
   "durationNs": 500,
-  "tickResNs": 1,
   "systemClockMhz": 100
 }
