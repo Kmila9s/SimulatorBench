@@ -34,6 +34,7 @@ public static class Program
             "verify"          => await VerifyAsync(api, token),
             "run"             => await RunAsync(api, root, only, keep, roundtrip, http, token),
             "hash"            => Hash(root, ArgValue(args, "--check"), ArgValue(args, "--write")),
+            "trace"           => await TraceAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), ArgValue(args, "--check"), ArgValue(args, "--write")),
             "list"            => ListCases(root),
             "fixtures"        => await RegenerateFixturesAsync(ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases")),
             "audit-concepts"  => AuditConcepts(conceptsRoot, only),
@@ -126,21 +127,46 @@ public static class Program
                 if (!File.Exists(vcd)) continue;
                 current[$"{c.Spec.Id}/{lang.Id}"] = GoldenHashes.Of(File.ReadAllText(vcd));
             }
+        return CheckOrWrite("hash", current, check, write);
+    }
+
+    /// <summary>Writes <paramref name="current"/> (case → hash) to a new file, checks it against one, or prints it.</summary>
+    private static int CheckOrWrite(string tag, Dictionary<string, string> current, string? check, string? write)
+    {
         string text = GoldenHashes.Format(current);
         if (write != null)
         {
-            if (File.Exists(write)) { Console.Error.WriteLine($"[hash] {write} exists — a baseline is never overwritten"); return 2; }
+            if (File.Exists(write)) { Console.Error.WriteLine($"[{tag}] {write} exists — a baseline is never overwritten"); return 2; }
             File.WriteAllText(write, text);
-            Console.WriteLine($"[hash] wrote {current.Count} hashes to {write}");
+            Console.WriteLine($"[{tag}] wrote {current.Count} hashes to {write}");
             return 0;
         }
         if (check == null) { Console.Write(text); return 0; }
         var problems = GoldenHashes.Compare(GoldenHashes.Parse(File.ReadAllText(check)), current);
         foreach (var p in problems) Console.WriteLine($"  {p}");
         Console.WriteLine(problems.Count == 0
-            ? $"[hash] {current.Count}/{current.Count} identical to {check}"
-            : $"[hash] {problems.Count} difference(s) against {check}");
+            ? $"[{tag}] {current.Count}/{current.Count} identical to {check}"
+            : $"[{tag}] {problems.Count} difference(s) against {check}");
         return problems.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// SHA-256 of each case's full Kmila history (delta cycles included, <see cref="ExecutionTrace"/>),
+    /// written to or checked against a file: the characterisation that an engine change leaves
+    /// the order of execution within each time step as it was, not only the settled VCD.
+    /// </summary>
+    private static async Task<int> TraceAsync(string casesRoot, string? check, string? write)
+    {
+        var kmila = new InProcessKmilaRunner();
+        var current = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var c in CaseLoader.FindAll(casesRoot).Where(c => c.Spec.SkipReason == null))
+            foreach (var lang in c.Variants.Languages)
+            {
+                var v = c.Variants.For(lang)!;
+                var run = await kmila.RunAsync(CaseSimulation.Read(v.SourcePaths), CaseSimulation.Request(c.Spec, v));
+                current[$"{c.Spec.Id}/{lang.Id}"] = GoldenHashes.Of(ExecutionTrace.Of(run));
+            }
+        return CheckOrWrite("trace", current, check, write);
     }
 
     private static async Task<int> VerifyAsync(string api, string? token)
@@ -350,6 +376,7 @@ public static class Program
               dotnet run --project SimulatorBench -- fixtures [--fixtures PATH]
               dotnet run --project SimulatorBench -- run    [--http] [--api URL] [--only ID] [--keep] [--roundtrip]
               dotnet run --project SimulatorBench -- hash   [--check FILE] [--write FILE]
+              dotnet run --project SimulatorBench -- trace  [--cases PATH] [--check FILE] [--write FILE]
               dotnet run --project SimulatorBench -- audit-concepts [--concepts-root PATH] [--only LANG]
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- report
@@ -362,6 +389,8 @@ public static class Program
               --concepts-root PATH  Concepts corpus root. Default $CONCEPTS_ROOT or the checkout's
                                   App/Kmila/Kmila.Shared/wwwroot/Concepts/
               --only ID           Run only cases/exercises whose id contains the substring
+              --cases PATH        trace: the case tree to run (default: the bench's Cases/; the
+                                  xUnit fixtures live in Tests/Unit/Kmila.Shared.Tests/Fixtures/Cases)
               --keep              Keep sandbox projects after the run (default: delete)
               --roundtrip         Push each case's sources through the block editor
                                   (VhdlBlockBuilder + VhdlBlockEmitter) first: a FAIL means
