@@ -39,6 +39,9 @@ public static class Program
             "fixtures"        => await RegenerateFixturesAsync(ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases")),
             "audit-concepts"  => AuditConcepts(conceptsRoot, only),
             "audit-synth"     => AuditSynth(root, only),
+            "shape"           => ShapeSnapshot.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"),
+                                     ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
+            "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(ShapeSnapshot.Corpus(root), only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
             "report"          => ReportAccuracy(root),
             _                 => Unknown(args[0]),
         };
@@ -379,6 +382,8 @@ public static class Program
               dotnet run --project SimulatorBench -- trace  [--cases PATH] [--check FILE] [--write FILE]
               dotnet run --project SimulatorBench -- audit-concepts [--concepts-root PATH] [--only LANG]
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
+              dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
+              dotnet run --project SimulatorBench -- ffcheck [--only KEY] [--out FILE] [--strict]
               dotnet run --project SimulatorBench -- report
 
             Flags:
@@ -395,6 +400,23 @@ public static class Program
               --roundtrip         Push each case's sources through the block editor
                                   (VhdlBlockBuilder + VhdlBlockEmitter) first: a FAIL means
                                   the round trip altered simulation semantics.
+
+            shape:
+              The shape of every design outside simulation — synthesized netlist (canonical:
+              independent of cell/net numbering and order), synthesis diagnostics, resource
+              estimate, control-flow diagram — over the bench cases, the practice solutions, the
+              CLI golden designs and Interpreter/vhdl_projects, hashed per section. --check fails
+              on a difference not listed in the --explained file (key<TAB>stage<TAB>category<TAB>reason),
+              on a listed key that no longer differs, and on any REG (regression) entry.
+              --dump writes each section's text; --summary a TSV row per entity; --skip lists designs
+              not synthesized (key<TAB>reason; e.g. one whose synthesis exhausts memory), each kept
+              as a 'skipped' section so that lifting the skip is a difference to explain;
+              --baseline-dump DIR (a --dump of the baseline run) prints, for each unexplained
+              difference, the lines the section lost and gained.
+
+            ffcheck:
+              Register bits per entity (with its sub-instances): Kmila's estimate against
+              `ghdl synth --out=raw`. --strict fails on any difference (synthesis fixtures).
 
             run:
               Cases/<id>/case.json (DUT ports, timing) + variants/<lang>/variant.json
