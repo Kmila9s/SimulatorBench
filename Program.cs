@@ -41,7 +41,8 @@ public static class Program
             "audit-synth"     => AuditSynth(root, only),
             "shape"           => ShapeSnapshot.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"),
                                      ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
-            "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(ShapeSnapshot.Corpus(root), only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
+            "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
+                                     only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
             "perf"            => await PerfProbe.RunAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), only,
                                      int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 3, ArgValue(args, "--out"), ArgValue(args, "--check"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var tol) ? tol : 0.10),
@@ -388,7 +389,7 @@ public static class Program
               dotnet run --project SimulatorBench -- audit-concepts [--concepts-root PATH] [--only LANG]
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
-              dotnet run --project SimulatorBench -- ffcheck [--only KEY] [--out FILE] [--strict]
+              dotnet run --project SimulatorBench -- ffcheck [--fixtures] [--only KEY] [--out FILE] [--strict]
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
               dotnet run --project SimulatorBench -- report
 
@@ -422,7 +423,8 @@ public static class Program
 
             ffcheck:
               Register bits per entity (with its sub-instances): Kmila's estimate against
-              `ghdl synth --out=raw`. --strict fails on any difference (synthesis fixtures).
+              `ghdl synth --out=raw`. --fixtures checks the synthesis fixtures of Kmila.Engine.Tests
+              instead of the whole corpus; --strict fails on any difference (use both in run-all.sh).
 
             run:
               Cases/<id>/case.json (DUT ports, timing) + variants/<lang>/variant.json

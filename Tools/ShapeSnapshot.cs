@@ -42,6 +42,19 @@ public static class ShapeSnapshot
             yield return new Item($"projects/{Path.GetRelativePath(projects, f).Replace('\\', '/')}", [f], null);
     }
 
+    /// <summary>
+    /// The synthesis fixtures (<c>Tests/Unit/Kmila.Engine.Tests/Fixtures/Synthesis</c>, each accepted by
+    /// GHDL): small designs whose register count Kmila and <c>ghdl synth</c> must agree on exactly.
+    /// </summary>
+    public static IEnumerable<Item> SynthesisFixtures(string benchRoot)
+    {
+        string dir = Path.GetFullPath(Path.Combine(benchRoot, "..", "Tests", "Unit", "Kmila.Engine.Tests", "Fixtures", "Synthesis"));
+        if (!Directory.Exists(dir))
+            throw new DirectoryNotFoundException($"the synthesis fixtures are not at {dir} (Tests must be a sibling of SimulatorBench)");
+        foreach (var f in Directory.EnumerateFiles(dir, "*.vhd*").Order(StringComparer.Ordinal))
+            yield return new Item($"fixtures/{Path.GetFileNameWithoutExtension(f)}", [f], null);
+    }
+
     /// <summary>Each exercise's id, folder and VHDL solution file, read from the practice manifest.</summary>
     private static IEnumerable<(string Id, string Folder, string Solution)> PracticeSolutions(string manifest)
     {
