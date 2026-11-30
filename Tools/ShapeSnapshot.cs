@@ -1,0 +1,183 @@
+using System.Text.Json;
+using Kmila.Frontend;
+using Kmila.Shared.Services;
+using Kmila.TestKit;
+using Kmila.TestKit.Cases;
+using Kmila.TestKit.Shape;
+
+namespace SimulatorBench.Tools;
+
+/// <summary>
+/// The shape of every design of the corpus outside simulation — synthesized netlist, synthesis
+/// diagnostics, resource estimate, control-flow diagram (<see cref="DesignShape"/>) — hashed per
+/// section (v3.2.4 characterisation). <c>--check</c> compares against a baseline; every
+/// difference must be listed in the explained file (<c>key\tstage\tcategory\treason</c>) and
+/// every listed key must differ: a ratchet, like <c>known-gaps.json</c>.
+/// </summary>
+public static class ShapeSnapshot
+{
+    /// <summary>One design of the corpus: its key, its sources and its top (null: the first with a body).</summary>
+    public sealed record Item(string Key, IReadOnlyList<string> Files, string? Entry);
+
+    /// <summary>
+    /// The corpus: the bench cases (the VHDL variant's sources, the author's DUT as top), the
+    /// practice solutions, the CLI golden designs and the <c>Interpreter/vhdl_projects</c> files.
+    /// </summary>
+    public static IEnumerable<Item> Corpus(string benchRoot)
+    {
+        string repo = Path.GetFullPath(Path.Combine(benchRoot, ".."));
+        foreach (var c in CaseLoader.FindAll(Path.Combine(benchRoot, "Cases")))
+            if (c.Variants.For(HdlLanguages.Vhdl) is { } v)
+                yield return new Item($"bench/{c.Spec.Id}", v.SourcePaths, v.Entity);
+
+        if (SharedContentPaths.Find("Practice") is { } practice)
+            foreach (var (id, folder, solution) in PracticeSolutions(Path.Combine(practice, "manifest.json")))
+                yield return new Item($"practice/{id}", [Path.Combine(practice, folder, solution)], null);
+
+        foreach (var f in Directory.EnumerateFiles(Path.Combine(repo, "Tests", "baseline", "cli-designs"), "*.vhd*").Order(StringComparer.Ordinal))
+            yield return new Item($"cli/{Path.GetFileNameWithoutExtension(f)}", [f], null);
+
+        string projects = Path.Combine(repo, "Interpreter", "vhdl_projects");
+        foreach (var f in Directory.EnumerateFiles(projects, "*.vhd*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            yield return new Item($"projects/{Path.GetRelativePath(projects, f).Replace('\\', '/')}", [f], null);
+    }
+
+    /// <summary>Each exercise's id, folder and VHDL solution file, read from the practice manifest.</summary>
+    private static IEnumerable<(string Id, string Folder, string Solution)> PracticeSolutions(string manifest)
+    {
+        var found = new List<(string, string, string)>();
+        void Walk(JsonElement e)
+        {
+            if (e.ValueKind == JsonValueKind.Object)
+            {
+                if (e.TryGetProperty("id", out var id) && e.TryGetProperty("folder", out var folder)
+                    && e.TryGetProperty("variants", out var variants) && variants.TryGetProperty("vhdl", out var vhdl)
+                    && vhdl.TryGetProperty("solution", out var sol))
+                {
+                    found.Add((id.GetString()!, folder.GetString()!, sol.GetString()!));
+                    return;
+                }
+                foreach (var p in e.EnumerateObject()) Walk(p.Value);
+            }
+            else if (e.ValueKind == JsonValueKind.Array)
+                foreach (var x in e.EnumerateArray()) Walk(x);
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
+        Walk(doc.RootElement);
+        return found;
+    }
+
+    /// <summary>Runs the snapshot: prints, writes, dumps or checks it (see the type's summary).</summary>
+    public static int Run(string benchRoot, string? only, string? check, string? write, string? dump, string? explained, string? summaryOut, string? skip,
+        string? baselineDump)
+    {
+        var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Designs not synthesized (key → why), each recorded as a section: removing one later
+        // shows as a difference to explain.
+        var skipped = skip != null ? Explained(skip) : new Dictionary<string, string>();
+        var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var summary = new List<string> { DesignShape.SummaryHeader };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int items = 0;
+        foreach (var item in Corpus(benchRoot))
+        {
+            if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
+            items++;
+            DesignShape.Shape shape;
+            if (skipped.TryGetValue(item.Key, out var why))
+                shape = new DesignShape.Shape(new Dictionary<string, string> { [$"{item.Key}/skipped"] = why + "\n" }, []);
+            else try
+            {
+                var design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                {
+                    Files = item.Files, Entry = item.Entry, EntryIsExplicit = item.Entry is not null,
+                });
+                design.ThrowIfFailed();
+                shape = DesignShape.Of(item.Key, design);
+            }
+            catch (Exception e)
+            {
+                var text = $"error: {e.GetType().Name}: {e.Message.Split('\n')[0].Trim()}\n";
+                shape = new DesignShape.Shape(new Dictionary<string, string> { [$"{item.Key}/load"] = text }, []);
+            }
+            foreach (var (key, text) in shape.Sections)
+            {
+                hashes[key] = GoldenHashes.Of(text);
+                texts[key] = text;
+                if (dump != null)
+                {
+                    var path = Path.Combine(dump, key.Replace(':', '_') + ".txt");
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllText(path, text);
+                }
+            }
+            summary.AddRange(shape.Summary);
+        }
+        Console.WriteLine($"[shape] {items} designs, {hashes.Count} sections in {sw.Elapsed.TotalSeconds:0.0} s");
+        if (summaryOut != null) File.WriteAllLines(summaryOut, summary);
+
+        if (write != null)
+        {
+            if (File.Exists(write)) { Console.Error.WriteLine($"[shape] {write} exists — a baseline is never overwritten"); return 2; }
+            File.WriteAllText(write, GoldenHashes.Format(hashes));
+            Console.WriteLine($"[shape] wrote {hashes.Count} hashes to {write}");
+            return 0;
+        }
+        if (check == null) return 0;
+
+        var baseline = GoldenHashes.Parse(File.ReadAllText(check));
+        var differing = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var key in baseline.Keys.Union(hashes.Keys))
+            if (!baseline.TryGetValue(key, out var a) || !hashes.TryGetValue(key, out var b) || a != b)
+                if (only == null || key.Contains(only, StringComparison.OrdinalIgnoreCase))
+                    differing.Add(key);
+
+        var reasons = explained != null && File.Exists(explained) ? Explained(explained) : new Dictionary<string, string>();
+        var unexplained = differing.Where(k => !reasons.ContainsKey(k)).ToList();
+        var stale = reasons.Keys.Where(k => !differing.Contains(k) && (only == null || k.Contains(only, StringComparison.OrdinalIgnoreCase))).ToList();
+        // A regression is never an accepted difference: it is fixed before the commit.
+        var regressions = differing.Where(k => reasons.TryGetValue(k, out var r) && r.Split('\t').ElementAtOrDefault(1) == "REG").ToList();
+        foreach (var k in unexplained)
+        {
+            Console.WriteLine($"  unexplained: {k} ({Change(baseline, hashes, k)})");
+            Console.Write(Diff(baselineDump, k, texts.GetValueOrDefault(k)));
+        }
+        foreach (var k in stale) Console.WriteLine($"  explained but identical: {k} — remove it from {explained}");
+        foreach (var k in regressions) Console.WriteLine($"  regression: {k} — {reasons[k]}");
+        Console.WriteLine($"[shape] {differing.Count} difference(s) against {check}: {differing.Count - unexplained.Count} explained, " +
+            $"{unexplained.Count} unexplained, {stale.Count} stale, {regressions.Count} regression(s)");
+        return unexplained.Count == 0 && stale.Count == 0 && regressions.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>How a section changed: added, removed, or which hashes.</summary>
+    private static string Change(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> after, string key) =>
+        !before.ContainsKey(key) ? "new section" : !after.ContainsKey(key) ? "section gone" : $"{before[key][..12]} → {after[key][..12]}";
+
+    /// <summary>
+    /// The lines a section lost (-) and gained (+) against its text in <paramref name="baselineDump"/>
+    /// (a <c>--dump</c> of the baseline run), at most 20 of each; a hint to dump it when there is none.
+    /// </summary>
+    private static string Diff(string? baselineDump, string key, string? now)
+    {
+        string? path = baselineDump is null ? null : Path.Combine(baselineDump, key.Replace(':', '_') + ".txt");
+        if (path is null || !File.Exists(path))
+            return "      (pass --baseline-dump DIR with a --dump of the baseline run to see the lines that changed)\n";
+        var old = File.ReadAllLines(path);
+        var cur = (now ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var gone = old.Except(cur).ToList();
+        var added = cur.Except(old).ToList();
+        var sb = new System.Text.StringBuilder();
+        foreach (var l in gone.Take(20)) sb.Append("      - ").Append(l).Append('\n');
+        if (gone.Count > 20) sb.Append($"      - … {gone.Count - 20} more\n");
+        foreach (var l in added.Take(20)) sb.Append("      + ").Append(l).Append('\n');
+        if (added.Count > 20) sb.Append($"      + … {added.Count - 20} more\n");
+        return sb.ToString();
+    }
+
+    /// <summary>A <c>key\t…</c> file (explained differences, skipped designs): key → the rest of the line; # starts a comment.</summary>
+    private static Dictionary<string, string> Explained(string path) =>
+        File.ReadAllLines(path)
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Select(l => l.Split('\t', 2))
+            .ToDictionary(p => p[0], p => p.Length > 1 ? p[1] : "", StringComparer.Ordinal);
+}

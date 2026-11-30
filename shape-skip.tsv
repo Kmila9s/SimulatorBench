@@ -1,0 +1,2 @@
+# Designs `shape` does not synthesize (key<TAB>reason). A ratchet: it only shrinks; v3.2.4 G must empty it.
+projects/cat8_processors/71_ALU.vhdl	S16: synthesis exhausts memory (>2 GB in 3 s; kmila synth too) — fixed by the IR synthesis (v3.2.4 G)
