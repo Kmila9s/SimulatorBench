@@ -58,21 +58,22 @@ public sealed class CaseRunner(IKmilaRunner kmila, bool roundtrip)
             }
             var run = await reference.RunAsync(CaseSimulation.Reference(c.Spec, v));
             File.WriteAllText(Path.Combine(outDir, "reference.log"), run.Log);
-            if (!run.Ok)
+            var (goldenVcd, problem) = CaseSimulation.Golden(c.Spec, run);
+            if (goldenVcd is null)
             {
-                r.ReferenceError = $"reference exit={run.ExitCode}";
+                r.ReferenceError = problem;
                 return (r, null);
             }
-            File.WriteAllText(Path.Combine(outDir, "golden.vcd"), run.Vcd);
-            var golden = VcdReader.Parse(run.Vcd!);
+            File.WriteAllText(Path.Combine(outDir, "golden.vcd"), goldenVcd);
+            var golden = VcdReader.Parse(goldenVcd);
 
             // 2. Kmila on the same sources, simulating the testbench itself; 3. strict comparison.
             var (sim, diff) = await CaseSimulation.RunAsync(kmila, c.Spec, v, KmilaSources(v, r), golden);
             r.KmilaMs = sim.DurationMs;
-            r.KmilaError = sim.Error;
+            r.KmilaError = CaseSimulation.UnexpectedError(c.Spec, sim.Error);
             r.Diff = diff;
             File.WriteAllText(Path.Combine(outDir, "kmila.vcd"), sim.Vcd);
-            r.Pass = sim.Error is null && r.Diff.All(d => d.Equal);
+            r.Pass = r.KmilaError is null && r.Diff.All(d => d.Equal);
             File.WriteAllText(Path.Combine(outDir, "diff.json"), JsonSerializer.Serialize(r.Diff, Reporter.Indented));
             return (r, golden);
         }

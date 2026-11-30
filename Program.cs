@@ -321,13 +321,14 @@ public static class Program
                 var v = c.Variants.For(lang)!;
                 var reference = ReferenceSimulators.For(lang);
                 var run = reference is null ? null : await reference.RunAsync(CaseSimulation.Reference(c.Spec, v));
-                if (run is not { Ok: true })
+                var (golden, problem) = run is null ? (null, $"no reference simulator for {lang.DisplayName}") : CaseSimulation.Golden(c.Spec, run);
+                if (golden is null)
                 {
                     failed++;
-                    Console.Error.WriteLine($"  ✗ {c.Spec.Id} [{lang.Id}]: {(run is null ? "no reference simulator" : "reference exit=" + run.ExitCode)}");
+                    Console.Error.WriteLine($"  ✗ {c.Spec.Id} [{lang.Id}]: {problem}");
                     continue;
                 }
-                File.WriteAllText(v.ExpectedVcdPath, run.Vcd);
+                File.WriteAllText(v.ExpectedVcdPath, golden);
                 written++;
                 Console.WriteLine($"  ✓ {c.Spec.Id} [{lang.Id}]");
             }
