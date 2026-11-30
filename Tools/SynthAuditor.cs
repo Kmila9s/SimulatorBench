@@ -81,7 +81,7 @@ public static class SynthAuditor
                     Netlist netlist;
                     try
                     {
-                        netlist = Synthesizer.Synthesize(entity);
+                        netlist = Synthesizer.Synthesize(design.Unit!.IrOf(entity));
                     }
                     catch (Exception ex)
                     {
