@@ -249,8 +249,9 @@ public static class Program
             return node?.ToJsonString()
                 ?? json;
         }
-        catch
+        catch (System.Text.Json.JsonException)
         {
+            // Not JSON: compared as written (the comparison then shows the difference).
             return json;
         }
     }
