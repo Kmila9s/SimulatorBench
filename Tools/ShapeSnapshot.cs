@@ -126,11 +126,8 @@ public static class ShapeSnapshot
         if (check == null) return 0;
 
         var baseline = GoldenHashes.Parse(File.ReadAllText(check));
-        var differing = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var key in baseline.Keys.Union(hashes.Keys))
-            if (!baseline.TryGetValue(key, out var a) || !hashes.TryGetValue(key, out var b) || a != b)
-                if (only == null || key.Contains(only, StringComparison.OrdinalIgnoreCase))
-                    differing.Add(key);
+        var differing = new SortedSet<string>(GoldenHashes.DifferingKeys(baseline, hashes)
+            .Where(key => only == null || key.Contains(only, StringComparison.OrdinalIgnoreCase)), StringComparer.Ordinal);
 
         var reasons = explained != null && File.Exists(explained) ? Explained(explained) : new Dictionary<string, string>();
         var unexplained = differing.Where(k => !reasons.ContainsKey(k)).ToList();
