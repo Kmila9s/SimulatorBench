@@ -43,6 +43,10 @@ public static class Program
                                      ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
             "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
                                      only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
+            "lutcheck"        => await LutOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
+                                     only, ArgValue(args, "--out"), ArgValue(args, "--from"),
+                                     double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var lutTol) ? lutTol : 0.5,
+                                     HasFlag(args, "--strict")),
             "perf"            => await PerfProbe.RunAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), only,
                                      int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 3, ArgValue(args, "--out"), ArgValue(args, "--check"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var tol) ? tol : 0.10),
@@ -390,6 +394,7 @@ public static class Program
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
               dotnet run --project SimulatorBench -- ffcheck [--fixtures] [--only KEY] [--out FILE] [--strict]
+              dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict]
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
               dotnet run --project SimulatorBench -- report
 
@@ -425,6 +430,13 @@ public static class Program
               Register bits per entity (with its sub-instances): Kmila's estimate against
               `ghdl synth --out=raw`. --fixtures checks the synthesis fixtures of Kmila.Engine.Tests
               instead of the whole corpus; --strict fails on any difference (use both in run-all.sh).
+
+            lutcheck:
+              4-input LUTs per entity (with its sub-instances): Kmila's estimate (LutMapper) against
+              yosys `synth_ice40` (SB_LUT4) on `ghdl synth --out=verilog`. yosys is a CI-only oracle
+              (ci-templates .yosys), never part of Kmila; locally, --from FILE compares with a table
+              the CI wrote (--out). Within tolerance: |kmila - yosys| <= max(4, tolerance x yosys);
+              --strict fails on any design outside it.
 
             run:
               Cases/<id>/case.json (DUT ports, timing) + variants/<lang>/variant.json

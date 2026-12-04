@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Kmila.Frontend;
+using Kmila.TestKit.Reference;
+using Kmila.TestKit.Shape;
+
+namespace SimulatorBench.Tools;
+
+/// <summary>
+/// 4-input LUTs per design, Kmila's estimate (<c>LutMapper</c>) against yosys (v3.2.5 G): every
+/// entity of the corpus that has a body and ports is synthesized by GHDL to Verilog
+/// (<c>ghdl synth --out=verilog</c>) and mapped by yosys to iCE40 (<c>synth_ice40</c>, whose LUTs are
+/// 4-input <c>SB_LUT4</c> cells, like the devices Kmila ships). yosys is a verification oracle of the
+/// CI only — it is not part of the App, the CLI or the binaries, and is not needed locally:
+/// <c>--from</c> compares against a table the CI wrote. Rows <c>key\tyosys\tkmila</c>
+/// (<c>n/a:…</c> when GHDL or yosys cannot map the design). A design is within tolerance when
+/// <c>|kmila − yosys| ≤ max(<see cref="AbsoluteSlack"/>, tolerance × yosys)</c> (default tolerance
+/// 0.5: the mapping is an estimate, not yosys's ABC); <c>--strict</c> fails on any design outside it.
+/// </summary>
+public static partial class LutOracle
+{
+    /// <summary>LUTs of difference always accepted (small designs: a handful of LUTs either way).</summary>
+    public const int AbsoluteSlack = 4;
+
+    public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, string? from,
+        double tolerance, bool strict)
+    {
+        var oracle = from is null ? null : ReadTable(from);
+        if (oracle is null && !YosysAvailable(out string why))
+        {
+            Console.Error.WriteLine($"[lutcheck] {why}: lutcheck maps with yosys, which only the CI has (ci-templates .yosys); locally use --from <oracle-lut.tsv> (a table the CI wrote)");
+            return 2;
+        }
+        var ghdl = new GhdlReferenceSimulator();
+        var rows = new List<string> { "key\tyosys\tkmila" };
+        var outside = new List<string>();
+        int compared = 0;
+        long sumAbs = 0;
+        foreach (var item in corpus)
+        {
+            if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
+            DesignResult design;
+            try
+            {
+                design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                {
+                    Files = item.Files, Entry = item.Entry, EntryIsExplicit = item.Entry is not null,
+                });
+                design.ThrowIfFailed();
+            }
+            catch (Exception e) { rows.Add($"{item.Key}\tn/a:kmila-load\t{e.GetType().Name}: {OneLine(e.Message)}"); continue; }
+
+            foreach (var entity in design.Entities.Where(e => e.Architecture is not null && e.Ports.Count > 0))
+            {
+                string key = $"{item.Key}/{entity.Name}";
+                string kmila;
+                try { kmila = DesignShape.Luts(entity, design).ToString(CultureInfo.InvariantCulture); }
+                catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
+                string yosys;
+                if (oracle is not null)
+                {
+                    if (!oracle.TryGetValue(key, out var known)) continue;
+                    yosys = known;
+                }
+                else yosys = await MapAsync(ghdl, item.Files, entity.Name);
+                rows.Add($"{key}\t{yosys}\t{kmila}");
+                if (!int.TryParse(yosys, out int y) || !int.TryParse(kmila, out int k)) continue;
+                compared++;
+                sumAbs += Math.Abs(k - y);
+                if (Math.Abs(k - y) > Math.Max(AbsoluteSlack, tolerance * y))
+                    outside.Add($"  {key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})");
+            }
+        }
+        if (output != null) File.WriteAllLines(output, rows);
+        else if (oracle is null) foreach (var r in rows) Console.WriteLine(r);
+        foreach (var d in outside) Console.WriteLine(d);
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"[lutcheck] {compared} designs mapped by yosys, {outside.Count} outside the tolerance (max({AbsoluteSlack}, {tolerance:0.##} × yosys)); mean |difference| {(compared == 0 ? 0 : (double)sumAbs / compared):0.#} LUTs"));
+        return strict && outside.Count > 0 ? 1 : 0;
+    }
+
+    /// <summary>yosys's 4-input LUTs for <paramref name="top"/>, or <c>n/a:…</c> with the reason.</summary>
+    private static async Task<string> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top)
+    {
+        var (verilog, log) = await ghdl.SynthAsync(files, top, "verilog");
+        if (verilog is null) return $"n/a:ghdl: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}";
+        string dir = Directory.CreateTempSubdirectory("kmila-lutcheck-").FullName;
+        try
+        {
+            string v = Path.Combine(dir, "design.v");
+            await File.WriteAllTextAsync(v, verilog);
+            var (rc, output) = await RunAsync("yosys", ["-q", "-p", $"read_verilog -sv {v}; synth_ice40 -top {top.ToLowerInvariant()}; stat"]);
+            if (rc != 0) return $"n/a:yosys: {OneLine(output.Split('\n').FirstOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? output)}";
+            return LutCell().Match(output) is { Success: true } m ? m.Groups[1].Value : "0";
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    // `     SB_LUT4                       12` in yosys's stat.
+    [GeneratedRegex(@"\bSB_LUT4\s+(\d+)")]
+    private static partial Regex LutCell();
+
+    private static bool YosysAvailable(out string why)
+    {
+        try
+        {
+            var (rc, _) = RunAsync("yosys", ["-V"]).GetAwaiter().GetResult();
+            why = rc == 0 ? string.Empty : $"yosys -V exited with {rc}";
+            return rc == 0;
+        }
+        catch (System.ComponentModel.Win32Exception e) { why = $"yosys is not installed ({e.Message})"; return false; }
+    }
+
+    private static async Task<(int Code, string Output)> RunAsync(string program, string[] args)
+    {
+        var psi = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        return (p.ExitCode, await stdout + await stderr);
+    }
+
+    /// <summary>The <c>key → yosys</c> column of a table this command wrote (<c>--out</c>).</summary>
+    private static Dictionary<string, string> ReadTable(string path) =>
+        File.ReadLines(path).Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 2)
+            .GroupBy(p => p[0]).ToDictionary(g => g.Key, g => g.First()[1], StringComparer.Ordinal);
+
+    private static string OneLine(string text) => text.Split('\n')[0].Replace('\t', ' ').Trim();
+}

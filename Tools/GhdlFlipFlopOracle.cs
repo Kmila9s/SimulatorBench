@@ -40,7 +40,7 @@ public static partial class GhdlFlipFlopOracle
                 string kmila;
                 try { kmila = DesignShape.FlipFlops(entity, design).ToString(); }
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
-                var (raw, log) = await ghdl.SynthRawAsync(item.Files, entity.Name);
+                var (raw, log) = await ghdl.SynthAsync(item.Files, entity.Name);
                 if (raw is null) { rows.Add($"{key}\tn/a:ghdl: {FirstError(log)}\t{kmila}"); continue; }
                 int bits = RegisterBits(raw);
                 compared++;
