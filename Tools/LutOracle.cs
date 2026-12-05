@@ -90,12 +90,23 @@ public static partial class LutOracle
         {
             string v = Path.Combine(dir, "design.v");
             await File.WriteAllTextAsync(v, verilog);
-            var (rc, output) = await RunAsync("yosys", ["-q", "-p", $"read_verilog -sv {v}; synth_ice40 -top {top.ToLowerInvariant()}; stat"]);
+            // GHDL writes the top module with the identifier's own case (`module DFF`), in plain Verilog
+            // (no -sv: `priority`, `unique`… are SystemVerilog keywords). No -q: it silences the log,
+            // where `stat` writes the cell count.
+            string module = ModuleName().Matches(verilog).Select(m => m.Groups[1].Value)
+                .FirstOrDefault(n => n.Equals(top, StringComparison.OrdinalIgnoreCase)) ?? top;
+            var (rc, output) = await RunAsync("yosys", ["-p", $"read_verilog {v}; synth_ice40 -top {module}; stat"]);
             if (rc != 0) return $"n/a:yosys: {OneLine(output.Split('\n').FirstOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? output)}";
-            return LutCell().Match(output) is { Success: true } m ? m.Groups[1].Value : "0";
+            if (LutCell().Match(output) is { Success: true } m) return m.Groups[1].Value;
+            // A design without logic has a stat with no SB_LUT4 line: 0 only when stat ran.
+            return output.Contains("Number of cells", StringComparison.Ordinal) ? "0" : "n/a:yosys: stat printed no cell count";
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
+
+    // `module DFF(clk, d, q);` in GHDL's Verilog output.
+    [GeneratedRegex(@"^module\s+(\S+?)\s*[(;]", RegexOptions.Multiline)]
+    private static partial Regex ModuleName();
 
     // `     SB_LUT4                       12` in yosys's stat.
     [GeneratedRegex(@"\bSB_LUT4\s+(\d+)")]
