@@ -23,8 +23,11 @@ public static partial class LutOracle
     /// <summary>LUTs of difference always accepted (small designs: a handful of LUTs either way).</summary>
     public const int AbsoluteSlack = 4;
 
+    /// <summary>yosys's mapping of one design gives up after this long (<c>--timeout</c>, seconds).</summary>
+    public const int DefaultTimeoutSeconds = 300;
+
     public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, string? from,
-        double tolerance, bool strict)
+        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds)
     {
         var oracle = from is null ? null : ReadTable(from);
         if (oracle is null && !YosysAvailable(out string why))
@@ -32,11 +35,8 @@ public static partial class LutOracle
             Console.Error.WriteLine($"[lutcheck] {why}: lutcheck maps with yosys, which only the CI has (ci-templates .yosys); locally use --from <oracle-lut.tsv> (a table the CI wrote)");
             return 2;
         }
-        var ghdl = new GhdlReferenceSimulator();
-        var rows = new List<string> { "key\tyosys\tkmila" };
-        var outside = new List<string>();
-        int compared = 0;
-        long sumAbs = 0;
+        // Kmila's side first, in order (it is fast); then yosys, the slow side, in parallel.
+        var entries = new List<Entry>();
         foreach (var item in corpus)
         {
             if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
@@ -49,7 +49,7 @@ public static partial class LutOracle
                 });
                 design.ThrowIfFailed();
             }
-            catch (Exception e) { rows.Add($"{item.Key}\tn/a:kmila-load\t{e.GetType().Name}: {OneLine(e.Message)}"); continue; }
+            catch (Exception e) { entries.Add(new Entry(item.Key, $"{e.GetType().Name}: {OneLine(e.Message)}", item.Files, "") { Yosys = "n/a:kmila-load" }); continue; }
 
             foreach (var entity in design.Entities.Where(e => e.Architecture is not null && e.Ports.Count > 0))
             {
@@ -57,20 +57,24 @@ public static partial class LutOracle
                 string kmila;
                 try { kmila = DesignShape.Luts(entity, design).ToString(CultureInfo.InvariantCulture); }
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
-                string yosys;
-                if (oracle is not null)
-                {
-                    if (!oracle.TryGetValue(key, out var known)) continue;
-                    yosys = known;
-                }
-                else yosys = await MapAsync(ghdl, item.Files, entity.Name);
-                rows.Add($"{key}\t{yosys}\t{kmila}");
-                if (!int.TryParse(yosys, out int y) || !int.TryParse(kmila, out int k)) continue;
-                compared++;
-                sumAbs += Math.Abs(k - y);
-                if (Math.Abs(k - y) > Math.Max(AbsoluteSlack, tolerance * y))
-                    outside.Add($"  {key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})");
+                if (oracle is null) entries.Add(new Entry(key, kmila, item.Files, entity.Name));
+                else if (oracle.TryGetValue(key, out var known)) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Yosys = known });
             }
+        }
+        await MapAllAsync(entries.Where(e => e.Yosys is null).ToList(), TimeSpan.FromSeconds(timeoutSeconds));
+
+        var rows = new List<string> { "key\tyosys\tkmila" };
+        var outside = new List<string>();
+        int compared = 0;
+        long sumAbs = 0;
+        foreach (var e in entries)
+        {
+            rows.Add($"{e.Key}\t{e.Yosys}\t{e.Kmila}");
+            if (!int.TryParse(e.Yosys, out int y) || !int.TryParse(e.Kmila, out int k)) continue;
+            compared++;
+            sumAbs += Math.Abs(k - y);
+            if (Math.Abs(k - y) > Math.Max(AbsoluteSlack, tolerance * y))
+                outside.Add($"  {e.Key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})");
         }
         if (output != null) File.WriteAllLines(output, rows);
         else if (oracle is null) foreach (var r in rows) Console.WriteLine(r);
@@ -80,8 +84,35 @@ public static partial class LutOracle
         return strict && outside.Count > 0 ? 1 : 0;
     }
 
+    /// <summary>One entity of the corpus: Kmila's count now, yosys's once mapped (or read from a table).</summary>
+    private sealed record Entry(string Key, string Kmila, IReadOnlyList<string> Files, string Top)
+    {
+        public string? Yosys { get; set; }
+    }
+
+    /// <summary>
+    /// Maps every entry with yosys, one process per core. Each design's result and time go to stderr
+    /// as it finishes, so a CI log shows where a slow run spends its time.
+    /// </summary>
+    private static async Task MapAllAsync(List<Entry> pending, TimeSpan timeout)
+    {
+        if (pending.Count == 0) return;
+        var ghdl = new GhdlReferenceSimulator();
+        int done = 0;
+        var total = Stopwatch.StartNew();
+        Console.Error.WriteLine($"[lutcheck] mapping {pending.Count} designs with yosys, {Environment.ProcessorCount} at a time (each gives up after {timeout.TotalSeconds:0} s)");
+        await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (e, _) =>
+        {
+            var sw = Stopwatch.StartNew();
+            e.Yosys = await MapAsync(ghdl, e.Files, e.Top, timeout);
+            Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"[lutcheck] {Interlocked.Increment(ref done)}/{pending.Count} {e.Key}: yosys {e.Yosys} ({sw.Elapsed.TotalSeconds:0.0} s)"));
+        });
+        Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[lutcheck] yosys done in {total.Elapsed.TotalMinutes:0.0} min"));
+    }
+
     /// <summary>yosys's 4-input LUTs for <paramref name="top"/>, or <c>n/a:…</c> with the reason.</summary>
-    private static async Task<string> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top)
+    private static async Task<string> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top, TimeSpan timeout)
     {
         var (verilog, log) = await ghdl.SynthAsync(files, top, "verilog");
         if (verilog is null) return $"n/a:ghdl: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}";
@@ -95,7 +126,13 @@ public static partial class LutOracle
             // where `stat` writes the cell count.
             string module = ModuleName().Matches(verilog).Select(m => m.Groups[1].Value)
                 .FirstOrDefault(n => n.Equals(top, StringComparison.OrdinalIgnoreCase)) ?? top;
-            var (rc, output) = await RunAsync("yosys", ["-p", $"read_verilog {v}; synth_ice40 -top {module}; stat"]);
+            int rc;
+            string output;
+            using (var cts = new CancellationTokenSource(timeout))
+            {
+                try { (rc, output) = await RunAsync("yosys", ["-p", $"read_verilog {v}; synth_ice40 -top {module}; stat"], cts.Token); }
+                catch (OperationCanceledException) { return $"n/a:yosys: synth_ice40 of {module} gave no result in {timeout.TotalSeconds:0} s (process killed; raise --timeout)"; }
+            }
             if (rc != 0) return $"n/a:yosys: {OneLine(output.Split('\n').FirstOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? output)}";
             if (LutCell().Match(output) is { Success: true } m) return m.Groups[1].Value;
             // A design without logic has a stat with no SB_LUT4 line: 0 only when stat ran.
@@ -123,14 +160,20 @@ public static partial class LutOracle
         catch (System.ComponentModel.Win32Exception e) { why = $"yosys is not installed ({e.Message})"; return false; }
     }
 
-    private static async Task<(int Code, string Output)> RunAsync(string program, string[] args)
+    /// <summary>Runs <paramref name="program"/>; when <paramref name="ct"/> fires, the process tree is killed and the cancellation propagates.</summary>
+    private static async Task<(int Code, string Output)> RunAsync(string program, string[] args, CancellationToken ct = default)
     {
         var psi = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEndAsync();
-        await p.WaitForExitAsync();
+        try { await p.WaitForExitAsync(ct); }
+        catch (OperationCanceledException)
+        {
+            p.Kill(entireProcessTree: true);
+            throw;
+        }
         return (p.ExitCode, await stdout + await stderr);
     }
 
