@@ -19,6 +19,7 @@ public static partial class GhdlFlipFlopOracle
         var ghdl = new GhdlReferenceSimulator();
         var rows = new List<string> { "key\tghdl\tkmila" };
         int compared = 0, differ = 0;
+        var differences = new List<string>();
         foreach (var item in corpus)
         {
             if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
@@ -39,16 +40,17 @@ public static partial class GhdlFlipFlopOracle
                 string kmila;
                 try { kmila = DesignShape.FlipFlops(entity, design).ToString(); }
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
-                var (raw, log) = await ghdl.SynthRawAsync(item.Files, entity.Name);
+                var (raw, log) = await ghdl.SynthAsync(item.Files, entity.Name);
                 if (raw is null) { rows.Add($"{key}\tn/a:ghdl: {FirstError(log)}\t{kmila}"); continue; }
                 int bits = RegisterBits(raw);
                 compared++;
-                if (bits.ToString() != kmila) differ++;
+                if (bits.ToString() != kmila) { differ++; differences.Add($"  {key}: ghdl synth {bits} register bit(s), Kmila {kmila}"); }
                 rows.Add($"{key}\t{bits}\t{kmila}");
             }
         }
         if (output != null) File.WriteAllLines(output, rows);
         else foreach (var r in rows) Console.WriteLine(r);
+        foreach (var d in differences) Console.WriteLine(d);
         Console.WriteLine($"[ffcheck] {compared} designs synthesized by GHDL, {differ} with a different register count");
         return strict && differ > 0 ? 1 : 0;
     }

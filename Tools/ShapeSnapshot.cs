@@ -42,6 +42,19 @@ public static class ShapeSnapshot
             yield return new Item($"projects/{Path.GetRelativePath(projects, f).Replace('\\', '/')}", [f], null);
     }
 
+    /// <summary>
+    /// The synthesis fixtures (<c>Tests/Unit/Kmila.Engine.Tests/Fixtures/Synthesis</c>, each accepted by
+    /// GHDL): small designs whose register count Kmila and <c>ghdl synth</c> must agree on exactly.
+    /// </summary>
+    public static IEnumerable<Item> SynthesisFixtures(string benchRoot)
+    {
+        string dir = Path.GetFullPath(Path.Combine(benchRoot, "..", "Tests", "Unit", "Kmila.Engine.Tests", "Fixtures", "Synthesis"));
+        if (!Directory.Exists(dir))
+            throw new DirectoryNotFoundException($"the synthesis fixtures are not at {dir} (Tests must be a sibling of SimulatorBench)");
+        foreach (var f in Directory.EnumerateFiles(dir, "*.vhd*").Order(StringComparer.Ordinal))
+            yield return new Item($"fixtures/{Path.GetFileNameWithoutExtension(f)}", [f], null);
+    }
+
     /// <summary>Each exercise's id, folder and VHDL solution file, read from the practice manifest.</summary>
     private static IEnumerable<(string Id, string Folder, string Solution)> PracticeSolutions(string manifest)
     {
@@ -126,11 +139,8 @@ public static class ShapeSnapshot
         if (check == null) return 0;
 
         var baseline = GoldenHashes.Parse(File.ReadAllText(check));
-        var differing = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var key in baseline.Keys.Union(hashes.Keys))
-            if (!baseline.TryGetValue(key, out var a) || !hashes.TryGetValue(key, out var b) || a != b)
-                if (only == null || key.Contains(only, StringComparison.OrdinalIgnoreCase))
-                    differing.Add(key);
+        var differing = new SortedSet<string>(GoldenHashes.DifferingKeys(baseline, hashes)
+            .Where(key => only == null || key.Contains(only, StringComparison.OrdinalIgnoreCase)), StringComparer.Ordinal);
 
         var reasons = explained != null && File.Exists(explained) ? Explained(explained) : new Dictionary<string, string>();
         var unexplained = differing.Where(k => !reasons.ContainsKey(k)).ToList();
