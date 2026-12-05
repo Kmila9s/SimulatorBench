@@ -53,6 +53,9 @@ bench:
 lutcheck:
     stage: test
     extends: .yosys
+    # yosys maps one design per core and gives up on each after --timeout (300 s): the job ends
+    # well within this; the default 1 h was too short for the sequential run.
+    timeout: 2h
     script:
         - rm -rf ../Parser ../LibraryCompiler ../Interpreter ../TimeMachine ../Debugger ../App ../Tests
         - for r in Parser LibraryCompiler Interpreter TimeMachine Debugger Tests; do git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/$r.git" ../$r; done
