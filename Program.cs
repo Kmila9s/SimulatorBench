@@ -48,7 +48,7 @@ public static class Program
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var lutTol) ? lutTol : 0.5,
                                      HasFlag(args, "--strict"),
                                      int.TryParse(ArgValue(args, "--timeout"), out var lutTimeout) ? lutTimeout : LutOracle.DefaultTimeoutSeconds,
-                                     HasFlag(args, "--why")),
+                                     HasFlag(args, "--why"), ArgValue(args, "--ratchet")),
             "perf"            => await PerfProbe.RunAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), only,
                                      int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 3, ArgValue(args, "--out"), ArgValue(args, "--check"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var tol) ? tol : 0.10),
@@ -401,7 +401,7 @@ public static class Program
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
               dotnet run --project SimulatorBench -- ffcheck [--fixtures] [--only KEY] [--out FILE] [--strict]
-              dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why]
+              dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE]
               dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR]   (--dump: each case's history as text, to diff a changed hash)
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
               dotnet run --project SimulatorBench -- report
@@ -447,7 +447,10 @@ public static class Program
               --strict fails on any design outside it. yosys maps one design per core; each gives up
               after --timeout seconds (n/a in the table, with the reason). --why adds where Kmila's LUTs
               come from (logic, inverters, carry, arithmetic, memory) to every row and outside line;
-              with --from, rows of the table no entity matches are listed.
+              with --from, rows of the table no entity matches are listed. --ratchet FILE (a baseline
+              oracle-lut.tsv) fails when yosys's count of a design differs from the baseline's (the
+              toolchain changed: write a new baseline) or more designs are outside than there (each
+              design newly outside is listed).
 
             run:
               Cases/<id>/case.json (DUT ports, timing) + variants/<lang>/variant.json

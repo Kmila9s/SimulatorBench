@@ -27,7 +27,7 @@ public static partial class LutOracle
     public const int DefaultTimeoutSeconds = 300;
 
     public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, string? from,
-        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds, bool why = false)
+        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds, bool why = false, string? ratchet = null)
     {
         var oracle = from is null ? null : ReadTable(from);
         if (oracle is null && !YosysAvailable(out string missing))
@@ -71,6 +71,7 @@ public static partial class LutOracle
 
         var rows = new List<string> { why ? "key\tyosys\tkmila\twhy" : "key\tyosys\tkmila" };
         var outside = new List<string>();
+        var outsideKeys = new HashSet<string>(StringComparer.Ordinal);
         int compared = 0;
         long sumAbs = 0;
         foreach (var e in entries)
@@ -79,16 +80,50 @@ public static partial class LutOracle
             if (!int.TryParse(e.Yosys, out int y) || !int.TryParse(e.Kmila, out int k)) continue;
             compared++;
             sumAbs += Math.Abs(k - y);
-            if (Math.Abs(k - y) > Math.Max(AbsoluteSlack, tolerance * y))
+            if (!Within(y, k, tolerance))
+            {
+                outsideKeys.Add(e.Key);
                 outside.Add($"  {e.Key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})"
                     + (why ? $" [{e.Why}]" : ""));
+            }
         }
         if (output != null) File.WriteAllLines(output, rows);
         else if (oracle is null) foreach (var r in rows) Console.WriteLine(r);
         foreach (var d in outside) Console.WriteLine(d);
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"[lutcheck] {compared} designs mapped by yosys, {outside.Count} outside the tolerance (max({AbsoluteSlack}, {tolerance:0.##} × yosys)); mean |difference| {(compared == 0 ? 0 : (double)sumAbs / compared):0.#} LUTs"));
-        return strict && outside.Count > 0 ? 1 : 0;
+        bool ratchetFails = ratchet is not null && !RatchetHolds(ratchet, entries, outsideKeys, tolerance);
+        return strict && outside.Count > 0 || ratchetFails ? 1 : 0;
+    }
+
+    private static bool Within(int yosys, int kmila, double tolerance) => Math.Abs(kmila - yosys) <= Math.Max(AbsoluteSlack, tolerance * yosys);
+
+    /// <summary>
+    /// The ratchet against a baseline table (v3.2.6 L9), over the designs the baseline mapped: yosys's count of each is
+    /// the baseline's (a change means GHDL or yosys changed, and the baseline must be written again), and none is
+    /// outside the tolerance that was inside there. A design the baseline did not map (a timeout then) is listed,
+    /// not counted. Each difference is listed with both values.
+    /// </summary>
+    private static bool RatchetHolds(string path, List<Entry> entries, HashSet<string> outsideNow, double tolerance)
+    {
+        var baseline = File.ReadLines(path).Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 3)
+            .GroupBy(p => p[0]).ToDictionary(g => g.Key, g => (Yosys: g.First()[1], Kmila: g.First()[2]), StringComparer.Ordinal);
+        bool Mapped(string key) => baseline.TryGetValue(key, out var b) && int.TryParse(b.Yosys, out _) && int.TryParse(b.Kmila, out _);
+        bool OutsideBefore(string key) => Mapped(key) && !Within(int.Parse(baseline[key].Yosys, CultureInfo.InvariantCulture), int.Parse(baseline[key].Kmila, CultureInfo.InvariantCulture), tolerance);
+        var yosysChanged = entries.Where(e => Mapped(e.Key) && int.TryParse(e.Yosys, out _) && baseline[e.Key].Yosys != e.Yosys)
+            .Select(e => $"  {e.Key}: yosys maps {e.Yosys} SB_LUT4, the baseline {baseline[e.Key].Yosys}").ToList();
+        var newlyOutside = outsideNow.Where(k => Mapped(k) && !OutsideBefore(k)).Order(StringComparer.Ordinal).ToList();
+        var unmappedBefore = outsideNow.Where(k => !Mapped(k)).Order(StringComparer.Ordinal).ToList();
+        foreach (var line in yosysChanged) Console.WriteLine(line);
+        foreach (var key in newlyOutside)
+            Console.WriteLine($"  {key}: newly outside the tolerance (baseline: yosys {baseline[key].Yosys}, Kmila {baseline[key].Kmila})");
+        foreach (var key in unmappedBefore)
+            Console.WriteLine($"  {key}: outside the tolerance, not compared by the ratchet (the baseline has no yosys count for it: {baseline.GetValueOrDefault(key).Yosys ?? "no row"})");
+        bool holds = yosysChanged.Count == 0 && newlyOutside.Count == 0;
+        Console.WriteLine($"[lutcheck] ratchet against {path}: {outsideNow.Count - unmappedBefore.Count} outside now among the designs the baseline mapped, " +
+            $"{baseline.Keys.Count(OutsideBefore)} there; {newlyOutside.Count} newly outside, {yosysChanged.Count} where yosys's count changed — " +
+            (holds ? "OK" : "FAILED (a design left the tolerance, or a yosys count changed: the toolchain changed and the baseline must be written again)"));
+        return holds;
     }
 
     /// <summary>One entity of the corpus: Kmila's count now, yosys's once mapped (or read from a table).</summary>
