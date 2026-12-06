@@ -27,12 +27,12 @@ public static partial class LutOracle
     public const int DefaultTimeoutSeconds = 300;
 
     public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, string? from,
-        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds)
+        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds, bool why = false)
     {
         var oracle = from is null ? null : ReadTable(from);
-        if (oracle is null && !YosysAvailable(out string why))
+        if (oracle is null && !YosysAvailable(out string missing))
         {
-            Console.Error.WriteLine($"[lutcheck] {why}: lutcheck maps with yosys, which only the CI has (ci-templates .yosys); locally use --from <oracle-lut.tsv> (a table the CI wrote)");
+            Console.Error.WriteLine($"[lutcheck] {missing}: lutcheck maps with yosys, which only the CI has (ci-templates .yosys); locally use --from <oracle-lut.tsv> (a table the CI wrote)");
             return 2;
         }
         // Kmila's side first, in order (it is fast); then yosys, the slow side, in parallel.
@@ -55,26 +55,33 @@ public static partial class LutOracle
             {
                 string key = $"{item.Key}/{entity.Name}";
                 string kmila;
-                try { kmila = DesignShape.Luts(entity, design).ToString(CultureInfo.InvariantCulture); }
+                string breakdown = "";
+                try
+                {
+                    kmila = DesignShape.Luts(entity, design).ToString(CultureInfo.InvariantCulture);
+                    if (why) breakdown = DesignShape.LutBreakdown(entity, design);
+                }
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
-                if (oracle is null) entries.Add(new Entry(key, kmila, item.Files, entity.Name));
-                else if (oracle.TryGetValue(key, out var known)) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Yosys = known });
+                if (oracle is null) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Why = breakdown });
+                else if (oracle.TryGetValue(key, out var known)) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Yosys = known, Why = breakdown });
             }
         }
+        if (oracle is not null) ReportUnmatched(oracle, entries, only);
         await MapAllAsync(entries.Where(e => e.Yosys is null).ToList(), TimeSpan.FromSeconds(timeoutSeconds));
 
-        var rows = new List<string> { "key\tyosys\tkmila" };
+        var rows = new List<string> { why ? "key\tyosys\tkmila\twhy" : "key\tyosys\tkmila" };
         var outside = new List<string>();
         int compared = 0;
         long sumAbs = 0;
         foreach (var e in entries)
         {
-            rows.Add($"{e.Key}\t{e.Yosys}\t{e.Kmila}");
+            rows.Add(why ? $"{e.Key}\t{e.Yosys}\t{e.Kmila}\t{e.Why}" : $"{e.Key}\t{e.Yosys}\t{e.Kmila}");
             if (!int.TryParse(e.Yosys, out int y) || !int.TryParse(e.Kmila, out int k)) continue;
             compared++;
             sumAbs += Math.Abs(k - y);
             if (Math.Abs(k - y) > Math.Max(AbsoluteSlack, tolerance * y))
-                outside.Add($"  {e.Key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})");
+                outside.Add($"  {e.Key}: yosys (synth_ice40) {y} SB_LUT4, Kmila {k} ({(k > y ? "+" : "")}{k - y}; tolerance ±{Math.Max(AbsoluteSlack, (int)(tolerance * y))})"
+                    + (why ? $" [{e.Why}]" : ""));
         }
         if (output != null) File.WriteAllLines(output, rows);
         else if (oracle is null) foreach (var r in rows) Console.WriteLine(r);
@@ -88,6 +95,24 @@ public static partial class LutOracle
     private sealed record Entry(string Key, string Kmila, IReadOnlyList<string> Files, string Top)
     {
         public string? Yosys { get; set; }
+
+        /// <summary>Where Kmila's LUTs come from (<c>--why</c>), empty otherwise.</summary>
+        public string Why { get; init; } = "";
+    }
+
+    /// <summary>
+    /// The rows of <c>--from</c>'s table no entity of the corpus matches, and the entities with no row (v3.2.6 L0):
+    /// a renamed case or a table of another corpus is said, not compared silently on fewer designs.
+    /// </summary>
+    private static void ReportUnmatched(IReadOnlyDictionary<string, string> oracle, List<Entry> entries, string? only)
+    {
+        var compared = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
+        var stale = oracle.Keys.Where(k => !compared.Contains(k) && (only is null || k.Contains(only, StringComparison.OrdinalIgnoreCase)))
+            .Order(StringComparer.Ordinal).ToList();
+        foreach (var k in stale)
+            Console.WriteLine($"  {k}: in the table (yosys {oracle[k]}) but no entity of the corpus has this key (renamed or removed case, or the entity does not load: see n/a:kmila-load rows)");
+        if (stale.Count > 0)
+            Console.WriteLine($"[lutcheck] {stale.Count} rows of the table match no entity of the corpus: they are not compared");
     }
 
     /// <summary>
