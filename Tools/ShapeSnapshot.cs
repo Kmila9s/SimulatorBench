@@ -43,6 +43,27 @@ public static class ShapeSnapshot
     }
 
     /// <summary>
+    /// The retained designs of the LUT residue (v3.2.7 L1, <c>lut-retained/&lt;category&gt;/</c>, see its ORIGEN.md):
+    /// textbook designs per primitive, plus a counterexample each, frozen before any rule was written. Only
+    /// <c>lutcheck</c> reads them (<c>retained/…</c> keys), so <c>shape</c> does not change. A file is one design; a folder
+    /// is one design of several files (hierarchy), whose top is the entity no other file instantiates.
+    /// </summary>
+    public static IEnumerable<Item> Retained(string benchRoot)
+    {
+        string root = Path.Combine(benchRoot, "lut-retained");
+        if (!Directory.Exists(root)) yield break;
+        foreach (var category in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
+        {
+            string name = Path.GetFileName(category);
+            foreach (var f in Directory.EnumerateFiles(category, "*.vhd*").Order(StringComparer.Ordinal))
+                yield return new Item($"retained/{name}/{Path.GetFileNameWithoutExtension(f)}", [f], null);
+            foreach (var d in Directory.EnumerateDirectories(category).Order(StringComparer.Ordinal))
+                yield return new Item($"retained/{name}/{Path.GetFileName(d)}",
+                    [.. Directory.EnumerateFiles(d, "*.vhd*").Order(StringComparer.Ordinal)], null);
+        }
+    }
+
+    /// <summary>
     /// The synthesis fixtures (<c>Tests/Unit/Kmila.Engine.Tests/Fixtures/Synthesis</c>, each accepted by
     /// GHDL): small designs whose register count Kmila and <c>ghdl synth</c> must agree on exactly.
     /// </summary>

@@ -50,7 +50,7 @@ bench:
 # synth_ice40 for every design of the corpus. Writes oracle-lut.tsv (the table `lutcheck --from`
 # reads locally, where yosys is not installed) and fails when, against the newest baseline table
 # in kmila-9s/Tests, a design leaves the tolerance or yosys's count of a design changes (each is
-# listed; a toolchain change needs a new baseline).
+# listed; a toolchain change needs a new baseline). lut-detail.tsv: yosys's cells per design and type.
 lutcheck:
     stage: test
     extends: .yosys
@@ -63,9 +63,11 @@ lutcheck:
         - mkdir -p ../App && git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/Kmila.git" ../App/Kmila
         - dotnet build -c Release -p:TargetFrameworks=net10.0
         - LUT_BASELINE=$(ls ../Tests/baseline/*/oracle-lut.tsv | sort | tail -1)
-        - dotnet run -c Release --no-build -- lutcheck --timeout 900 --out oracle-lut.tsv --ratchet "$LUT_BASELINE"
+        - dotnet run -c Release --no-build -- lutcheck --timeout 900 --out oracle-lut.tsv --ratchet "$LUT_BASELINE" --detail lut-detail.tsv
     artifacts:
         when: always
         paths:
             - oracle-lut.tsv
+            # v3.2.7 L0: the cells of each design's yosys mapping by type (SB_LUT4, SB_CARRY, SB_RAM40_4K…).
+            - lut-detail.tsv
         expire_in: 6 months
