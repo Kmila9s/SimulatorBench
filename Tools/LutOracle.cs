@@ -43,6 +43,7 @@ public static partial class LutOracle
         }
         // Kmila's side first, in order (it is fast); then yosys, the slow side, in parallel.
         var entries = new List<Entry>();
+        var unmapped = new List<string>();   // with --from: entities the table has no row for (key, Kmila's count)
         foreach (var item in corpus)
         {
             if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
@@ -70,9 +71,10 @@ public static partial class LutOracle
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
                 if (oracle is null) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Why = breakdown });
                 else if (oracle.TryGetValue(key, out var known)) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Yosys = known, Why = breakdown });
+                else unmapped.Add($"{key}\t{kmila}");
             }
         }
-        if (oracle is not null) ReportUnmatched(oracle, entries, only);
+        if (oracle is not null) ReportUnmatched(oracle, entries, unmapped, only);
         await MapAllAsync(entries.Where(e => e.Yosys is null).ToList(), TimeSpan.FromSeconds(timeoutSeconds));
 
         var rows = new List<string> { why ? "key\tyosys\tkmila\twhy" : "key\tyosys\tkmila" };
@@ -164,8 +166,15 @@ public static partial class LutOracle
     /// The rows of <c>--from</c>'s table no entity of the corpus matches, and the entities with no row (v3.2.6 L0):
     /// a renamed case or a table of another corpus is said, not compared silently on fewer designs.
     /// </summary>
-    private static void ReportUnmatched(IReadOnlyDictionary<string, string> oracle, List<Entry> entries, string? only)
+    private static void ReportUnmatched(IReadOnlyDictionary<string, string> oracle, List<Entry> entries, List<string> unmapped, string? only)
     {
+        foreach (var row in unmapped)
+        {
+            var (key, kmila) = (row[..row.IndexOf('\t')], row[(row.IndexOf('\t') + 1)..]);
+            Console.WriteLine($"  {key}: no row in the table (Kmila {kmila}): not compared — a design added after the table was written; the CI's lutcheck job maps it with yosys");
+        }
+        if (unmapped.Count > 0)
+            Console.WriteLine($"[lutcheck] {unmapped.Count} entities of the corpus have no row in the table: they are not compared");
         var compared = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
         var stale = oracle.Keys.Where(k => !compared.Contains(k) && (only is null || k.Contains(only, StringComparison.OrdinalIgnoreCase)))
             .Order(StringComparer.Ordinal).ToList();

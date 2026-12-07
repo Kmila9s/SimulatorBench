@@ -58,9 +58,33 @@ public static class ShapeSnapshot
             foreach (var f in Directory.EnumerateFiles(category, "*.vhd*").Order(StringComparer.Ordinal))
                 yield return new Item($"retained/{name}/{Path.GetFileNameWithoutExtension(f)}", [f], null);
             foreach (var d in Directory.EnumerateDirectories(category).Order(StringComparer.Ordinal))
-                yield return new Item($"retained/{name}/{Path.GetFileName(d)}",
-                    [.. Directory.EnumerateFiles(d, "*.vhd*").Order(StringComparer.Ordinal)], null);
+            {
+                string[] files = [.. Directory.EnumerateFiles(d, "*.vhd*").Order(StringComparer.Ordinal)];
+                yield return new Item($"retained/{name}/{Path.GetFileName(d)}", files, RetainedTop(d, files));
+            }
         }
+    }
+
+    /// <summary>
+    /// The top of a multi-file retained design: the file named after its entity (<c>entity x is</c>) that no
+    /// other file of the folder instantiates (<c>entity work.x</c>, <c>component x</c>). The load parses that
+    /// file and finds the others' units in the library.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Not exactly one file is such a top: the folder must be fixed.</exception>
+    private static string RetainedTop(string folder, IReadOnlyList<string> files)
+    {
+        const System.Text.RegularExpressions.RegexOptions Options =
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline;
+        var instantiated = files
+            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"\bentity\s+work\.(\w+)|^\s*component\s+(\w+)", Options))
+            .Select(m => (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var tops = files.Where(f => Path.GetFileNameWithoutExtension(f) is var stem && !instantiated.Contains(stem)
+                && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), $@"\bentity\s+{stem}\s+is\b", Options))
+            .Select(f => Path.GetFileNameWithoutExtension(f)).ToList();
+        return tops.Count == 1 ? tops[0] : throw new InvalidDataException(
+            $"{folder}: a multi-file retained design needs exactly one top — a file named after its entity that no other file " +
+            $"instantiates; found {(tops.Count == 0 ? "none" : string.Join(", ", tops))} among {string.Join(", ", files.Select(Path.GetFileName))}");
     }
 
     /// <summary>
