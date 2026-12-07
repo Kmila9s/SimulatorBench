@@ -101,3 +101,7 @@ En los diseños de varios archivos, el archivo del top lleva el nombre de su ent
 ## Estimado de Kmila al congelar
 
 `kmila-before.tsv` guarda el estimado de LUT de Kmila de cada entidad al congelar los diseños (2026-12-06, motor v3.2.7 hasta C4a, antes de cualquier regla de L), tal como lo da `lutcheck`. La columna de yosys `synth_ice40` sale del job `lutcheck` del CI (rama temporal `oracle-v327`) y se agrega en `yosys-before.tsv` sin tocar los diseños.
+
+## yosys al congelar
+
+`yosys-before.tsv` (clave, yosys `synth_ice40`, Kmila) y `yosys-before-detail.tsv` (celdas por tipo) son las filas de los retenidos del job `lutcheck` del pipeline 1569 de la rama temporal `oracle-v327` (2026-12-07), sin tocar los diseños. 45 de las 53 entidades tienen cuenta de yosys. Las 8 memorias (`async-read-memory/*`, `register-memories/*`) dan `n/a:yosys`: yosys no analiza el Verilog que GHDL escribe para su RAM (`syntax error, unexpected TOK_ID`). El problema está en el camino del oráculo, no en los diseños: GHDL los sintetiza sin error.
