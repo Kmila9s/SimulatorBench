@@ -34,7 +34,8 @@ public static class Program
             "verify"          => await VerifyAsync(api, token),
             "run"             => await RunAsync(api, root, only, keep, roundtrip, http, token),
             "hash"            => Hash(root, ArgValue(args, "--check"), ArgValue(args, "--write")),
-            "trace"           => await TraceAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), only),
+            "trace"           => await TraceAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), only,
+                                     ParallelismOf(ArgValue(args, "--parallel"))),
             "list"            => ListCases(root),
             "fixtures"        => await RegenerateFixturesAsync(ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases")),
             "audit-concepts"  => AuditConcepts(conceptsRoot, only),
@@ -166,26 +167,39 @@ public static class Program
     /// <summary>
     /// SHA-256 of each case's full Kmila history (delta cycles included, <see cref="ExecutionTrace"/>),
     /// written to or checked against a file: the characterisation that an engine change leaves
-    /// the order of execution within each time step as it was, not only the settled VCD.
+    /// the order of execution within each time step as it was, not only the settled VCD. With
+    /// <paramref name="parallelism"/> above 1 the cases run at once (v3.2.7 C7d): checked against
+    /// the serial hashes, it proves that runs in parallel give what each gives alone.
     /// </summary>
-    private static async Task<int> TraceAsync(string casesRoot, string? check, string? write, string? dump, string? only)
+    private static async Task<int> TraceAsync(string casesRoot, string? check, string? write, string? dump, string? only, int parallelism)
     {
         var kmila = new InProcessKmilaRunner();
-        var current = new Dictionary<string, string>(StringComparer.Ordinal);
+        var current = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         if (dump != null) Directory.CreateDirectory(dump);
-        foreach (var c in CaseLoader.FindAll(casesRoot).Where(c => c.Spec.SkipReason == null
-                     && (only == null || c.Spec.Id.Contains(only, StringComparison.OrdinalIgnoreCase))))
-            foreach (var lang in c.Variants.Languages)
-            {
-                var v = c.Variants.For(lang)!;
-                var run = await kmila.RunAsync(CaseSimulation.Read(v.SourcePaths), CaseSimulation.Request(c.Spec, v));
-                string trace = ExecutionTrace.Of(run);
-                current[$"{c.Spec.Id}/{lang.Id}"] = GoldenHashes.Of(trace);
-                // The full text, to diff a changed hash against another build's dump.
-                if (dump != null) File.WriteAllText(Path.Combine(dump, $"{c.Spec.Id}.{lang.Id}.trace.txt"), trace);
-            }
-        return CheckOrWrite("trace", current, check, write);
+        var runs = CaseLoader.FindAll(casesRoot)
+            .Where(c => c.Spec.SkipReason == null && (only == null || c.Spec.Id.Contains(only, StringComparison.OrdinalIgnoreCase)))
+            .SelectMany(c => c.Variants.Languages.Select(lang => (Case: c, Language: lang)))
+            .ToList();
+        if (parallelism > 1) Console.WriteLine($"[trace] {runs.Count} run(s), {parallelism} at a time");
+        await Parallel.ForEachAsync(runs, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, async (r, _) =>
+        {
+            var v = r.Case.Variants.For(r.Language)!;
+            var run = await kmila.RunAsync(CaseSimulation.Read(v.SourcePaths), CaseSimulation.Request(r.Case.Spec, v));
+            string trace = ExecutionTrace.Of(run);
+            current[$"{r.Case.Spec.Id}/{r.Language.Id}"] = GoldenHashes.Of(trace);
+            // The full text, to diff a changed hash against another build's dump.
+            if (dump != null) File.WriteAllText(Path.Combine(dump, $"{r.Case.Spec.Id}.{r.Language.Id}.trace.txt"), trace);
+        });
+        return CheckOrWrite("trace", new Dictionary<string, string>(current, StringComparer.Ordinal), check, write);
     }
+
+    /// <summary>The runs at a time <c>--parallel</c> asks for: 1 without it, the processor count for <c>--parallel 0</c>.</summary>
+    private static int ParallelismOf(string? value) => value switch
+    {
+        null => 1,
+        _ when int.TryParse(value, out int n) && n >= 0 => n == 0 ? Environment.ProcessorCount : n,
+        _ => throw new ArgumentException($"--parallel takes a number of runs at a time (0 = one per processor), got \"{value}\""),
+    };
 
     private static async Task<int> VerifyAsync(string api, string? token)
     {
@@ -396,13 +410,13 @@ public static class Program
               dotnet run --project SimulatorBench -- fixtures [--fixtures PATH]
               dotnet run --project SimulatorBench -- run    [--http] [--api URL] [--only ID] [--keep] [--roundtrip]
               dotnet run --project SimulatorBench -- hash   [--check FILE] [--write FILE]
-              dotnet run --project SimulatorBench -- trace  [--cases PATH] [--check FILE] [--write FILE]
               dotnet run --project SimulatorBench -- audit-concepts [--concepts-root PATH] [--only LANG]
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
               dotnet run --project SimulatorBench -- ffcheck [--fixtures] [--only KEY] [--out FILE] [--strict]
               dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE] [--detail FILE]
-              dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR]   (--dump: each case's history as text, to diff a changed hash)
+              dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR] [--parallel N]
+                                  (--dump: each case's history as text, to diff a changed hash; --parallel: N runs at a time, 0 = one per processor)
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
               dotnet run --project SimulatorBench -- report
 
