@@ -67,25 +67,31 @@ public static class ShapeSnapshot
     }
 
     /// <summary>
-    /// The top of a multi-file retained design: the file named after its entity (<c>entity x is</c>) that no
-    /// other file of the folder instantiates (<c>entity work.x</c>, <c>component x</c>). The load parses that
-    /// file and finds the others' units in the library.
+    /// The top of a multi-file retained design, read by Kmila's own analysis (v3.2.8 S2; before, a regex): the entity
+    /// with a body that no unit of the folder instantiates. It must be declared in the file named after it, the file
+    /// the load parses (<see cref="DesignRequest.Entry"/>); the others' units are found in the library.
     /// </summary>
-    /// <exception cref="InvalidDataException">Not exactly one file is such a top: the folder must be fixed.</exception>
+    /// <exception cref="InvalidDataException">Not exactly one such top, or a file that does not analyse: the folder must be fixed.</exception>
     private static string RetainedTop(string folder, IReadOnlyList<string> files)
     {
-        const System.Text.RegularExpressions.RegexOptions Options =
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline;
-        var instantiated = files
-            .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"\bentity\s+work\.(\w+)|^\s*component\s+(\w+)", Options))
-            .Select(m => (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var tops = files.Where(f => Path.GetFileNameWithoutExtension(f) is var stem && !instantiated.Contains(stem)
-                && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), $@"\bentity\s+{stem}\s+is\b", Options))
-            .Select(f => Path.GetFileNameWithoutExtension(f)).ToList();
-        return tops.Count == 1 ? tops[0] : throw new InvalidDataException(
-            $"{folder}: a multi-file retained design needs exactly one top — a file named after its entity that no other file " +
-            $"instantiates; found {(tops.Count == 0 ? "none" : string.Join(", ", tops))} among {string.Join(", ", files.Select(Path.GetFileName))}");
+        var analysed = Frontends.ForSources(files).AnalyzeEach(files);
+        if (analysed.FirstOrDefault(a => a.Unit.Error is not null) is { Unit.Error: { } error } broken)
+            throw new InvalidDataException($"{folder}: {Path.GetFileName(broken.File)} does not analyse ({error.Message}), so its top cannot be told", error);
+        var instantiated = analysed
+            .SelectMany(a => a.Unit.Entities.Where(e => e.Architecture is not null).SelectMany(e => a.Unit.IrOf(e).Instances))
+            .Select(i => i.Unit).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var tops = analysed
+            .SelectMany(a => a.Unit.Entities.Where(e => e.Architecture is not null && !instantiated.Contains(e.Name)).Select(e => (a.File, e.Name)))
+            // An entity a file's parse also lists (its body is in a companion) counts once, at its own file when there is one.
+            .OrderBy(t => string.Equals(Path.GetFileNameWithoutExtension(t.File), t.Name, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (tops is [var top] && string.Equals(Path.GetFileNameWithoutExtension(top.File), top.Name, StringComparison.OrdinalIgnoreCase))
+            return top.Name;
+        throw new InvalidDataException(tops.Count == 1
+            ? $"{folder}: the top \"{tops[0].Name}\" is declared in {Path.GetFileName(tops[0].File)}; it must be in a file named after it ({tops[0].Name}.vhd), the file the load parses"
+            : $"{folder}: a multi-file retained design needs exactly one top — an entity with a body that no unit of the folder " +
+              $"instantiates; found {(tops.Count == 0 ? "none" : string.Join(", ", tops.Select(t => $"{t.Name} ({Path.GetFileName(t.File)})")))} " +
+              $"among {string.Join(", ", files.Select(Path.GetFileName))}");
     }
 
     /// <summary>
