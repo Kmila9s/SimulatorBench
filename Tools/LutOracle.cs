@@ -27,9 +27,15 @@ public static partial class LutOracle
     public const int DefaultTimeoutSeconds = 300;
 
     public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, string? from,
-        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds, bool why = false, string? ratchet = null)
+        double tolerance, bool strict, int timeoutSeconds = DefaultTimeoutSeconds, bool why = false, string? ratchet = null,
+        string? detail = null)
     {
         var oracle = from is null ? null : ReadTable(from);
+        if (detail is not null && oracle is not null)
+        {
+            Console.Error.WriteLine($"[lutcheck] --detail {detail}: the cells per type come from yosys's own mapping, and --from {from} reads a table instead of mapping (use --detail where yosys runs: the CI's lutcheck job)");
+            return 2;
+        }
         if (oracle is null && !YosysAvailable(out string missing))
         {
             Console.Error.WriteLine($"[lutcheck] {missing}: lutcheck maps with yosys, which only the CI has (ci-templates .yosys); locally use --from <oracle-lut.tsv> (a table the CI wrote)");
@@ -37,6 +43,7 @@ public static partial class LutOracle
         }
         // Kmila's side first, in order (it is fast); then yosys, the slow side, in parallel.
         var entries = new List<Entry>();
+        var unmapped = new List<(string Key, string Kmila)>();   // with --from: entities the table has no row for (Kmila's count or its error)
         foreach (var item in corpus)
         {
             if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
@@ -64,9 +71,10 @@ public static partial class LutOracle
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
                 if (oracle is null) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Why = breakdown });
                 else if (oracle.TryGetValue(key, out var known)) entries.Add(new Entry(key, kmila, item.Files, entity.Name) { Yosys = known, Why = breakdown });
+                else unmapped.Add((key, kmila));
             }
         }
-        if (oracle is not null) ReportUnmatched(oracle, entries, only);
+        if (oracle is not null) ReportUnmatched(oracle, entries, unmapped, only);
         await MapAllAsync(entries.Where(e => e.Yosys is null).ToList(), TimeSpan.FromSeconds(timeoutSeconds));
 
         var rows = new List<string> { why ? "key\tyosys\tkmila\twhy" : "key\tyosys\tkmila" };
@@ -88,12 +96,28 @@ public static partial class LutOracle
             }
         }
         if (output != null) File.WriteAllLines(output, rows);
+        if (detail != null) WriteDetail(detail, entries);
         else if (oracle is null) foreach (var r in rows) Console.WriteLine(r);
         foreach (var d in outside) Console.WriteLine(d);
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"[lutcheck] {compared} designs mapped by yosys, {outside.Count} outside the tolerance (max({AbsoluteSlack}, {tolerance:0.##} × yosys)); mean |difference| {(compared == 0 ? 0 : (double)sumAbs / compared):0.#} LUTs"));
         bool ratchetFails = ratchet is not null && !RatchetHolds(ratchet, entries, outsideKeys, tolerance);
         return strict && outside.Count > 0 || ratchetFails ? 1 : 0;
+    }
+
+    /// <summary>
+    /// The cells yosys's <c>stat</c> gave for each mapped design (v3.2.7 L0), one row per cell type: <c>key\tcell\tcount</c>
+    /// (<c>SB_LUT4</c>, <c>SB_CARRY</c>, <c>SB_DFF*</c>, <c>SB_RAM40_4K</c>, <c>SB_MAC16</c>…), so a difference in LUTs is read
+    /// against what yosys mapped instead (carry chains, block RAM, DSP).
+    /// </summary>
+    private static void WriteDetail(string path, List<Entry> entries)
+    {
+        var rows = new List<string> { "key\tcell\tcount" };
+        foreach (var e in entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+            foreach (var (cell, count) in e.Cells.OrderBy(c => c.Key, StringComparer.Ordinal))
+                rows.Add(string.Create(CultureInfo.InvariantCulture, $"{e.Key}\t{cell}\t{count}"));
+        File.WriteAllLines(path, rows);
+        Console.WriteLine($"[lutcheck] cells per type of {entries.Count(e => e.Cells.Count > 0)} mapped designs written to {path}");
     }
 
     private static bool Within(int yosys, int kmila, double tolerance) => Math.Abs(kmila - yosys) <= Math.Max(AbsoluteSlack, tolerance * yosys);
@@ -131,6 +155,9 @@ public static partial class LutOracle
     {
         public string? Yosys { get; set; }
 
+        /// <summary>The cells of yosys's mapping by type (<c>--detail</c>); empty when it was not mapped here.</summary>
+        public IReadOnlyDictionary<string, int> Cells { get; set; } = new Dictionary<string, int>();
+
         /// <summary>Where Kmila's LUTs come from (<c>--why</c>), empty otherwise.</summary>
         public string Why { get; init; } = "";
     }
@@ -139,8 +166,12 @@ public static partial class LutOracle
     /// The rows of <c>--from</c>'s table no entity of the corpus matches, and the entities with no row (v3.2.6 L0):
     /// a renamed case or a table of another corpus is said, not compared silently on fewer designs.
     /// </summary>
-    private static void ReportUnmatched(IReadOnlyDictionary<string, string> oracle, List<Entry> entries, string? only)
+    private static void ReportUnmatched(IReadOnlyDictionary<string, string> oracle, List<Entry> entries, List<(string Key, string Kmila)> unmapped, string? only)
     {
+        foreach (var (key, kmila) in unmapped)
+            Console.WriteLine($"  {key}: no row in the table (Kmila {kmila}): not compared — a design added after the table was written; the CI's lutcheck job maps it with yosys");
+        if (unmapped.Count > 0)
+            Console.WriteLine($"[lutcheck] {unmapped.Count} entities of the corpus have no row in the table: they are not compared");
         var compared = entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
         var stale = oracle.Keys.Where(k => !compared.Contains(k) && (only is null || k.Contains(only, StringComparison.OrdinalIgnoreCase)))
             .Order(StringComparer.Ordinal).ToList();
@@ -164,18 +195,19 @@ public static partial class LutOracle
         await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (e, _) =>
         {
             var sw = Stopwatch.StartNew();
-            e.Yosys = await MapAsync(ghdl, e.Files, e.Top, timeout);
+            (e.Yosys, e.Cells) = await MapAsync(ghdl, e.Files, e.Top, timeout);
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"[lutcheck] {Interlocked.Increment(ref done)}/{pending.Count} {e.Key}: yosys {e.Yosys} ({sw.Elapsed.TotalSeconds:0.0} s)"));
         });
         Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[lutcheck] yosys done in {total.Elapsed.TotalMinutes:0.0} min"));
     }
 
-    /// <summary>yosys's 4-input LUTs for <paramref name="top"/>, or <c>n/a:…</c> with the reason.</summary>
-    private static async Task<string> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top, TimeSpan timeout)
+    /// <summary>yosys's 4-input LUTs for <paramref name="top"/> (or <c>n/a:…</c> with the reason) and its cells by type.</summary>
+    private static async Task<(string Luts, IReadOnlyDictionary<string, int> Cells)> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top, TimeSpan timeout)
     {
         var (verilog, log) = await ghdl.SynthAsync(files, top, "verilog");
-        if (verilog is null) return $"n/a:ghdl: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}";
+        var none = new Dictionary<string, int>();
+        if (verilog is null) return ($"n/a:ghdl: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}", none);
         string dir = Directory.CreateTempSubdirectory("kmila-lutcheck-").FullName;
         try
         {
@@ -191,12 +223,16 @@ public static partial class LutOracle
             using (var cts = new CancellationTokenSource(timeout))
             {
                 try { (rc, output) = await RunAsync("yosys", ["-p", $"read_verilog {v}; synth_ice40 -top {module}; stat"], cts.Token); }
-                catch (OperationCanceledException) { return $"n/a:yosys: synth_ice40 of {module} gave no result in {timeout.TotalSeconds:0} s (process killed; raise --timeout)"; }
+                catch (OperationCanceledException) { return ($"n/a:yosys: synth_ice40 of {module} gave no result in {timeout.TotalSeconds:0} s (process killed; raise --timeout)", none); }
             }
-            if (rc != 0) return $"n/a:yosys: {OneLine(output.Split('\n').FirstOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? output)}";
-            if (LutCell().Match(output) is { Success: true } m) return m.Groups[1].Value;
+            if (rc != 0) return ($"n/a:yosys: {OneLine(output.Split('\n').FirstOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? output)}", none);
+            int stat = output.LastIndexOf("Number of cells", StringComparison.Ordinal);
             // A design without logic has a stat with no SB_LUT4 line: 0 only when stat ran.
-            return output.Contains("Number of cells", StringComparison.Ordinal) ? "0" : "n/a:yosys: stat printed no cell count";
+            if (stat < 0) return ("n/a:yosys: stat printed no cell count", none);
+            // The last stat block is the whole design's (synth_ice40 flattens it); a type listed twice keeps its last count.
+            var cells = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (Match c in StatCell().Matches(output[stat..])) cells[c.Groups[1].Value] = int.Parse(c.Groups[2].Value, CultureInfo.InvariantCulture);
+            return (cells.GetValueOrDefault("SB_LUT4").ToString(CultureInfo.InvariantCulture), cells);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
@@ -205,9 +241,9 @@ public static partial class LutOracle
     [GeneratedRegex(@"^module\s+(\S+?)\s*[(;]", RegexOptions.Multiline)]
     private static partial Regex ModuleName();
 
-    // `     SB_LUT4                       12` in yosys's stat.
-    [GeneratedRegex(@"\bSB_LUT4\s+(\d+)")]
-    private static partial Regex LutCell();
+    // `     SB_LUT4                       12` in yosys's stat: a cell type and its count.
+    [GeneratedRegex(@"^\s+(SB_\w+|\$\w+)\s+(\d+)\s*$", RegexOptions.Multiline)]
+    private static partial Regex StatCell();
 
     private static bool YosysAvailable(out string why)
     {

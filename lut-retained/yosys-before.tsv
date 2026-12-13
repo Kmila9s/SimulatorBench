@@ -1,0 +1,54 @@
+key	yosys	kmila
+retained/async-read-memory/coef-table-16x4/arm_coef_table	n/a:yosys: /tmp/kmila-lutcheck-pXnU2z/design.v:37: ERROR: syntax error, unexpected TOK_ID	62
+retained/async-read-memory/counter-sync-read-16x8/arm_sync_read16x8	n/a:yosys: /tmp/kmila-lutcheck-FxSNq3/design.v:39: ERROR: syntax error, unexpected TOK_ID	106
+retained/async-read-memory/dual-read-4x16/arm_dual_read4x16	n/a:yosys: /tmp/kmila-lutcheck-tqJ9b4/design.v:32: ERROR: syntax error, unexpected TOK_ID	100
+retained/async-read-memory/regfile-8x8/arm_regfile8x8	n/a:yosys: /tmp/kmila-lutcheck-e4I3Gl/design.v:30: ERROR: syntax error, unexpected TOK_ID	48
+retained/carry/add-sub16/ca_addsub16	33	33
+retained/carry/counter-equality16/ca_equality16	12	11
+retained/carry/magnitude-compare24/ca_compare24	44	50
+retained/carry/pc-unit/ca_pc_unit	57	20
+retained/controller-counters/clock-divider/cc_clock_divider	11	9
+retained/controller-counters/counter-free-running/cc_free_running	8	8
+retained/controller-counters/debounce/cc_debounce	16	24
+retained/controller-counters/load-timer/cc_load_timer	30	29
+retained/decoders/counter-case-select/dc_case_select	12	12
+retained/decoders/decoder-3to8/dc_dec3to8	8	8
+retained/decoders/hex-to-7seg/dc_hex7seg	14	14
+retained/decoders/opcode-decoder/dc_opcode_ctrl	9	9
+retained/fsm-onehot/counter-state-port/fo_state_port	7	5
+retained/fsm-onehot/sequence-detector/fo_seq_detect	10	5
+retained/fsm-onehot/traffic-light/fo_traffic_light	18	21
+retained/fsm-onehot/vending-machine/fo_vending	11	11
+retained/hierarchy/counter-two-architectures/hi_bit_unit	3	3
+retained/hierarchy/counter-two-architectures/hi_arch_select	6	6
+retained/hierarchy/accumulator-datapath/hi_acc_datapath	44	59
+retained/hierarchy/bcd-counter4/hi_bcd_counter4	26	0
+retained/hierarchy/ripple-adder8/hi_ripple_adder8	20	0
+retained/integer-widths/clock-mmss/iw_clock_mmss	22	21
+retained/integer-widths/counter-free-integer/iw_free_integer	44	0
+retained/integer-widths/level-meter/iw_level_meter	91	68
+retained/integer-widths/saturating-accumulator/iw_sat_accum	46	33
+retained/multipliers-no-dsp/counter-power-of-two/mu_power_of_two	0	0
+retained/multipliers-no-dsp/mac6x6/mu_mac6x6	117	83
+retained/multipliers-no-dsp/mult-by-constant/mu_mult_const	98	81
+retained/multipliers-no-dsp/mult4x4/mu_mult4x4	27	27
+retained/priority/counter-case-mux4/pr_case_mux4	16	24
+retained/priority/fixed-arbiter4/pr_arbiter4	6	6
+retained/priority/interrupt-controller/pr_irq_ctrl	33	47
+retained/priority/priority-encoder8/pr_encoder8	7	8
+retained/register-memories/counter-ram256x8/rm_ram256x8	n/a:yosys: /tmp/kmila-lutcheck-GsByE1/design.v:21: ERROR: syntax error, unexpected TOK_ID	0
+retained/register-memories/fifo8x8/rm_fifo8x8	n/a:yosys: /tmp/kmila-lutcheck-X4EXb3/design.v:166: ERROR: syntax error, unexpected TOK_PRIMITIVE, expecting TOK_ID or '#'	69
+retained/register-memories/regfile-2r1w/rm_regfile_2r1w	n/a:yosys: /tmp/kmila-lutcheck-gteFeV/design.v:46: ERROR: syntax error, unexpected TOK_ID	169
+retained/register-memories/stack8x8/rm_stack8x8	n/a:yosys: /tmp/kmila-lutcheck-uPmUEF/design.v:138: ERROR: syntax error, unexpected TOK_ID	72
+retained/sum-of-products/boolean-functions/sp_bool_funcs	7	12
+retained/sum-of-products/counter-parity16/sp_parity16	6	5
+retained/sum-of-products/mux8-with-select/sp_mux8	26	20
+retained/sum-of-products/truth-table4/sp_truth_table	6	6
+retained/variable-loops/checksum-parity/vl_checksum	51	38
+retained/variable-loops/counter-bit-reverse/vl_bit_reverse	0	0
+retained/variable-loops/leading-zeros/vl_leading_zeros	140	16
+retained/variable-loops/popcount16/vl_popcount16	109	69
+retained/variable-shift/arith-shift32/vs_sra32	213	776
+retained/variable-shift/barrel-shifter8/vs_barrel8	60	154
+retained/variable-shift/counter-const-shift/vs_const_shift	12	11
+retained/variable-shift/shift-left16/vs_shl16	55	95

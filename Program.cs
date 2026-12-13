@@ -34,7 +34,8 @@ public static class Program
             "verify"          => await VerifyAsync(api, token),
             "run"             => await RunAsync(api, root, only, keep, roundtrip, http, token),
             "hash"            => Hash(root, ArgValue(args, "--check"), ArgValue(args, "--write")),
-            "trace"           => await TraceAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), only),
+            "trace"           => await TraceAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), only,
+                                     ParallelismOf(ArgValue(args, "--parallel"))),
             "list"            => ListCases(root),
             "fixtures"        => await RegenerateFixturesAsync(ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases")),
             "audit-concepts"  => AuditConcepts(conceptsRoot, only),
@@ -43,12 +44,12 @@ public static class Program
                                      ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
             "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
                                      only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
-            "lutcheck"        => await LutOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
+            "lutcheck"        => await LutOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root).Concat(ShapeSnapshot.Retained(root)),
                                      only, ArgValue(args, "--out"), ArgValue(args, "--from"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var lutTol) ? lutTol : 0.5,
                                      HasFlag(args, "--strict"),
                                      int.TryParse(ArgValue(args, "--timeout"), out var lutTimeout) ? lutTimeout : LutOracle.DefaultTimeoutSeconds,
-                                     HasFlag(args, "--why"), ArgValue(args, "--ratchet")),
+                                     HasFlag(args, "--why"), ArgValue(args, "--ratchet"), ArgValue(args, "--detail")),
             "perf"            => await PerfProbe.RunAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), only,
                                      int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 3, ArgValue(args, "--out"), ArgValue(args, "--check"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var tol) ? tol : 0.10),
@@ -166,26 +167,39 @@ public static class Program
     /// <summary>
     /// SHA-256 of each case's full Kmila history (delta cycles included, <see cref="ExecutionTrace"/>),
     /// written to or checked against a file: the characterisation that an engine change leaves
-    /// the order of execution within each time step as it was, not only the settled VCD.
+    /// the order of execution within each time step as it was, not only the settled VCD. With
+    /// <paramref name="parallelism"/> above 1 the cases run at once (v3.2.7 C7d): checked against
+    /// the serial hashes, it proves that runs in parallel give what each gives alone.
     /// </summary>
-    private static async Task<int> TraceAsync(string casesRoot, string? check, string? write, string? dump, string? only)
+    private static async Task<int> TraceAsync(string casesRoot, string? check, string? write, string? dump, string? only, int parallelism)
     {
         var kmila = new InProcessKmilaRunner();
-        var current = new Dictionary<string, string>(StringComparer.Ordinal);
+        var current = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         if (dump != null) Directory.CreateDirectory(dump);
-        foreach (var c in CaseLoader.FindAll(casesRoot).Where(c => c.Spec.SkipReason == null
-                     && (only == null || c.Spec.Id.Contains(only, StringComparison.OrdinalIgnoreCase))))
-            foreach (var lang in c.Variants.Languages)
-            {
-                var v = c.Variants.For(lang)!;
-                var run = await kmila.RunAsync(CaseSimulation.Read(v.SourcePaths), CaseSimulation.Request(c.Spec, v));
-                string trace = ExecutionTrace.Of(run);
-                current[$"{c.Spec.Id}/{lang.Id}"] = GoldenHashes.Of(trace);
-                // The full text, to diff a changed hash against another build's dump.
-                if (dump != null) File.WriteAllText(Path.Combine(dump, $"{c.Spec.Id}.{lang.Id}.trace.txt"), trace);
-            }
-        return CheckOrWrite("trace", current, check, write);
+        var runs = CaseLoader.FindAll(casesRoot)
+            .Where(c => c.Spec.SkipReason == null && (only == null || c.Spec.Id.Contains(only, StringComparison.OrdinalIgnoreCase)))
+            .SelectMany(c => c.Variants.Languages.Select(lang => (Case: c, Language: lang)))
+            .ToList();
+        if (parallelism > 1) Console.WriteLine($"[trace] {runs.Count} run(s), {parallelism} at a time");
+        await Parallel.ForEachAsync(runs, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, async (r, _) =>
+        {
+            var v = r.Case.Variants.For(r.Language)!;
+            var run = await kmila.RunAsync(CaseSimulation.Read(v.SourcePaths), CaseSimulation.Request(r.Case.Spec, v));
+            string trace = ExecutionTrace.Of(run);
+            current[$"{r.Case.Spec.Id}/{r.Language.Id}"] = GoldenHashes.Of(trace);
+            // The full text, to diff a changed hash against another build's dump.
+            if (dump != null) File.WriteAllText(Path.Combine(dump, $"{r.Case.Spec.Id}.{r.Language.Id}.trace.txt"), trace);
+        });
+        return CheckOrWrite("trace", new Dictionary<string, string>(current, StringComparer.Ordinal), check, write);
     }
+
+    /// <summary>The runs at a time <c>--parallel</c> asks for: 1 without it, the processor count for <c>--parallel 0</c>.</summary>
+    private static int ParallelismOf(string? value) => value switch
+    {
+        null => 1,
+        _ when int.TryParse(value, out int n) && n >= 0 => n == 0 ? Environment.ProcessorCount : n,
+        _ => throw new ArgumentException($"--parallel takes a number of runs at a time (0 = one per processor), got \"{value}\""),
+    };
 
     private static async Task<int> VerifyAsync(string api, string? token)
     {
@@ -396,13 +410,13 @@ public static class Program
               dotnet run --project SimulatorBench -- fixtures [--fixtures PATH]
               dotnet run --project SimulatorBench -- run    [--http] [--api URL] [--only ID] [--keep] [--roundtrip]
               dotnet run --project SimulatorBench -- hash   [--check FILE] [--write FILE]
-              dotnet run --project SimulatorBench -- trace  [--cases PATH] [--check FILE] [--write FILE]
               dotnet run --project SimulatorBench -- audit-concepts [--concepts-root PATH] [--only LANG]
               dotnet run --project SimulatorBench -- audit-synth    [--root PATH] [--only ID]
               dotnet run --project SimulatorBench -- shape  [--only KEY] [--check FILE --explained FILE] [--write FILE] [--dump DIR] [--summary FILE] [--skip FILE] [--baseline-dump DIR]
               dotnet run --project SimulatorBench -- ffcheck [--fixtures] [--only KEY] [--out FILE] [--strict]
-              dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE]
-              dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR]   (--dump: each case's history as text, to diff a changed hash)
+              dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE] [--detail FILE]
+              dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR] [--parallel N]
+                                  (--dump: each case's history as text, to diff a changed hash; --parallel: N runs at a time, 0 = one per processor)
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
               dotnet run --project SimulatorBench -- report
 
@@ -440,7 +454,8 @@ public static class Program
               instead of the whole corpus; --strict fails on any difference (use both in run-all.sh).
 
             lutcheck:
-              4-input LUTs per entity (with its sub-instances): Kmila's estimate (LutMapper) against
+              4-input LUTs per entity (with its sub-instances) of the corpus and of lut-retained/ (the
+              v3.2.7 L retained designs, keys retained/<category>/<design>): Kmila's estimate (LutMapper) against
               yosys `synth_ice40` (SB_LUT4) on `ghdl synth --out=verilog`. yosys is a CI-only oracle
               (ci-templates .yosys), never part of Kmila; locally, --from FILE compares with a table
               the CI wrote (--out). Within tolerance: |kmila - yosys| <= max(4, tolerance x yosys);
@@ -450,7 +465,9 @@ public static class Program
               with --from, rows of the table no entity matches are listed. --ratchet FILE (a baseline
               oracle-lut.tsv) fails when yosys's count of a design differs from the baseline's (the
               toolchain changed: write a new baseline) or more designs are outside than there (each
-              design newly outside is listed).
+              design newly outside is listed). --detail FILE (where yosys maps, not with --from) writes
+              the cells of each design's mapping by type (key, cell, count: SB_LUT4, SB_CARRY, SB_DFF*,
+              SB_RAM40_4K, SB_MAC16…), to read a LUT difference against what yosys used instead.
 
             run:
               Cases/<id>/case.json (DUT ports, timing) + variants/<lang>/variant.json
