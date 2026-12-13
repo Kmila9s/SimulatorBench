@@ -27,6 +27,7 @@ public static class ShapeSnapshot
     {
         string repo = Path.GetFullPath(Path.Combine(benchRoot, ".."));
         foreach (var c in CaseLoader.FindAll(Path.Combine(benchRoot, "Cases")))
+            // The VHDL corpus: its keys carry no language yet (bench/<id>); per-language keys come with a second language (Fase 3).
             if (c.Variants.For(HdlLanguages.Vhdl) is { } v)
                 yield return new Item($"bench/{c.Spec.Id}", v.SourcePaths, v.Entity);
 
@@ -146,7 +147,7 @@ public static class ShapeSnapshot
                 shape = new DesignShape.Shape(new Dictionary<string, string> { [$"{item.Key}/skipped"] = why + "\n" }, []);
             else try
             {
-                var design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                var design = Frontends.ForSources(item.Files).LoadDesign(new DesignRequest
                 {
                     Files = item.Files, Entry = item.Entry, EntryIsExplicit = item.Entry is not null,
                 });

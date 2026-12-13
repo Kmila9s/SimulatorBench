@@ -50,7 +50,7 @@ public static partial class LutOracle
             DesignResult design;
             try
             {
-                design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                design = Frontends.ForSources(item.Files).LoadDesign(new DesignRequest
                 {
                     Files = item.Files, Entry = item.Entry, EntryIsExplicit = item.Entry is not null,
                 });
@@ -188,14 +188,13 @@ public static partial class LutOracle
     private static async Task MapAllAsync(List<Entry> pending, TimeSpan timeout)
     {
         if (pending.Count == 0) return;
-        var ghdl = new GhdlReferenceSimulator();
         int done = 0;
         var total = Stopwatch.StartNew();
         Console.Error.WriteLine($"[lutcheck] mapping {pending.Count} designs with yosys, {Environment.ProcessorCount} at a time (each gives up after {timeout.TotalSeconds:0} s)");
         await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (e, _) =>
         {
             var sw = Stopwatch.StartNew();
-            (e.Yosys, e.Cells) = await MapAsync(ghdl, e.Files, e.Top, timeout);
+            (e.Yosys, e.Cells) = await MapAsync(e.Files, e.Top, timeout);
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"[lutcheck] {Interlocked.Increment(ref done)}/{pending.Count} {e.Key}: yosys {e.Yosys} ({sw.Elapsed.TotalSeconds:0.0} s)"));
         });
@@ -203,11 +202,14 @@ public static partial class LutOracle
     }
 
     /// <summary>yosys's 4-input LUTs for <paramref name="top"/> (or <c>n/a:…</c> with the reason) and its cells by type.</summary>
-    private static async Task<(string Luts, IReadOnlyDictionary<string, int> Cells)> MapAsync(GhdlReferenceSimulator ghdl, IReadOnlyList<string> files, string top, TimeSpan timeout)
+    private static async Task<(string Luts, IReadOnlyDictionary<string, int> Cells)> MapAsync(IReadOnlyList<string> files, string top, TimeSpan timeout)
     {
-        var (verilog, log) = await ghdl.SynthAsync(files, top, "verilog");
         var none = new Dictionary<string, int>();
-        if (verilog is null) return ($"n/a:ghdl: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}", none);
+        var language = HdlLanguages.FromPath(files[0]);
+        if (language is null || ReferenceSimulators.SynthesizerFor(language) is not { } synth)
+            return ($"n/a:synth: no reference synthesis for {(language?.Id ?? Path.GetExtension(files[0]))} sources ({Path.GetFileName(files[0])})", none);
+        var (verilog, log) = await synth.SynthVerilogAsync(files, top);
+        if (verilog is null) return ($"n/a:{synth.ToolName}: {OneLine(log.Split('\n').FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)) ?? log)}", none);
         string dir = Directory.CreateTempSubdirectory("kmila-lutcheck-").FullName;
         try
         {

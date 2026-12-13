@@ -62,6 +62,7 @@ public static class SynthAuditor
 
             // The synthesizer reads VHDL: audit the author's DUT (the VHDL variant's entity,
             // elaborated from its reference sources, as the simulation reads it).
+            // The VHDL variant of each case: the report keys carry no language yet; per-language keys come with a second language (Fase 3).
             if (loaded.Variants.For(HdlLanguages.Vhdl) is not { } variant) continue;
 
             // Synth diagnostic kinds the case declares as permanent (demoted to Info).
@@ -71,7 +72,7 @@ public static class SynthAuditor
             var caseFindings = new List<Finding>();
             try
             {
-                var design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                var design = Frontends.For(variant.Language).LoadDesign(new DesignRequest
                 {
                     Files = variant.SourcePaths, Entry = variant.Entity, EntryIsExplicit = true, Elaborate = true,
                 });
