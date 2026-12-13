@@ -11,10 +11,46 @@ namespace SimulatorBench.Tools;
 /// <c>repeat</c> passes. Written as a TSV (<c>--out</c>) or checked against one (<c>--check</c>):
 /// a case slower or heavier than the base by more than the tolerance is listed with both values.
 /// </summary>
+/// <remarks>
+/// Time is measured with tiered compilation off (v3.2.8 P): with tiers, most of a 149-case pass runs
+/// tier-0 code and the same tree measured 929–1437 ms; fully optimized code from the first call makes
+/// passes comparable between stages. When the process was not started that way, <c>perf</c> starts
+/// itself again with <c>DOTNET_TieredCompilation=0</c> (<c>--tiered</c> measures with tiers, as before).
+/// </remarks>
 public static class PerfProbe
 {
     /// <summary>One case's median cost.</summary>
     public sealed record Sample(string Key, double Ms, long Bytes);
+
+    /// <summary>The variable that turns tiered compilation off for the measuring process.</summary>
+    public const string TieringVariable = "DOTNET_TieredCompilation";
+
+    /// <summary>
+    /// True when this process must measure in a child started with tiered compilation off: it was not started that
+    /// way and <paramref name="tiered"/> (<c>--tiered</c>) was not asked for.
+    /// </summary>
+    public static bool NeedsUntieredChild(bool tiered) => !tiered && Environment.GetEnvironmentVariable(TieringVariable) != "0";
+
+    /// <summary>
+    /// Runs this same command again in a child process with tiered compilation off, forwarding its output and exit code.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The child cannot be started (the path of this process is unknown).</exception>
+    public static async Task<int> RunUntieredAsync(string[] args)
+    {
+        string host = Environment.ProcessPath
+            ?? throw new InvalidOperationException("perf: the path of this process is unknown, so it cannot start itself with tiered compilation off; set DOTNET_TieredCompilation=0 and run it again");
+        var start = new ProcessStartInfo(host) { UseShellExecute = false };
+        // Under `dotnet SimulatorBench.dll`, the host is dotnet and the first argument is the assembly.
+        if (Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(PerfProbe).Assembly.Location);
+        foreach (var a in args) start.ArgumentList.Add(a);
+        start.Environment[TieringVariable] = "0";
+        Console.WriteLine($"[perf] measuring with tiered compilation off ({TieringVariable}=0; --tiered measures with tiers)");
+        using var child = Process.Start(start)
+            ?? throw new InvalidOperationException($"perf: could not start {host} again with {TieringVariable}=0");
+        await child.WaitForExitAsync();
+        return child.ExitCode;
+    }
 
     public static async Task<int> RunAsync(string casesRoot, string? only, int repeat, string? outPath, string? checkPath, double tolerance)
     {
