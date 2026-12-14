@@ -3,6 +3,8 @@
 GHDL-vs-Kmila accuracy harness. See `Documentacion/HANDOFF_simulator_bench_api.md`
 for the master plan.
 
+**Status 2026-12-13 (v3.2.8, end of Phase 2):** **149/149**, `known-gaps.json` empty, hashes identical to `Tests/baseline/2026-11-24-v320` in process and over HTTP. `shape`, `lutcheck --ratchet` and `ffcheck` against `Tests/baseline/2026-12-13-v328` (520 designs mapped by yosys, 29 outside `max(4, 0.5 × yosys)`, each with its cause in `lut-residual.tsv`). The LUT oracle now reads the memories: `ghdl synth`'s notes no longer end up in the Verilog.
+
 **Status 2026-11-24 (v3.2.0):** **149/149** with `known-gaps.json` empty: the engine counts time in ticks of whole femtoseconds, so `014-mux-sel` (`WAIT FOR 500 ps`) and `113-edges-det` (`HALF_PERIODE = 5.26315789474 ns`) match GHDL (G103). Golden master: `hash --check Tests/baseline/2026-11-24-v320/bench-kmila-vcd.sha256` (13 hashes changed from v3.1.9, all with event instants identical to GHDL; same in process and over HTTP).
 
 **Status 2026-11-22 (v3.1.9):** the bench simulates each **author's testbench verbatim** in Kmila and in GHDL and compares every testbench signal strictly: **147/149**. The 2 left (`014-mux-sel`, `113-edges-det`) are G103 — delays below 1 ns, deferred to Fase 2 — in `known-gaps.json`. This run is the golden master (`hash --check Tests/baseline/2026-11-22-v319/bench-kmila-vcd.sha256`, identical in process and over HTTP). The legacy re-implementations and `--legacy-source` are gone; `audit-synth` audits the author's DUT.
@@ -61,6 +63,31 @@ dotnet run -- hash --check ../Tests/baseline/<date>/bench-kmila-vcd.sha256
 `run` is in process (`Kmila.TestKit`'s `InProcessKmilaRunner`, the same
 `HeadlessSimulator` the API calls); `--http` needs a host, e.g.
 `dotnet run --project ../App/Kmila/Kmila.Web -c Release -f net10.0 --no-launch-profile --urls http://127.0.0.1:5298`.
+
+## Performance (`perf`)
+
+`dotnet run -c Release -- perf` simulates every case in process and reports the time and the bytes allocated per case
+(`--out FILE` writes a base, never over an existing one; `--check FILE` compares with one, `--tolerance` 10 % by default). It
+restarts itself with `DOTNET_TieredCompilation=0` so the code is fully compiled from the first pass (`--tiered` measures with
+tiers, as before v3.2.8), discards a warm-up pass and takes the median of 5. On a loaded machine compare runs interleaved (A/B/A).
+
+The engine across Phase 2, measured over the 149 cases of v3.2.8 with tiering off (3 passes per run, three rounds A/B/A on one machine, median; each
+version's own engine and TestKit, worktrees from its tags):
+
+| Version | Time (149 cases) | Allocated | Spread A/B/A |
+|---|---:|---:|---:|
+| v3.2.0 | 7 249 ms | 500.4 MB | 1.5 % |
+| v3.2.1 | 7 255 ms | 502.3 MB | 0.5 % |
+| v3.2.2 | 592 ms | 325.4 MB | 1.9 % |
+| v3.2.3 | 542 ms | 324.0 MB | 2.9 % |
+| v3.2.4 | 556 ms | 324.0 MB | 3.3 % |
+| v3.2.5 | 586 ms | 308.7 MB | 0.5 % |
+| v3.2.6 | 602 ms | 329.3 MB | 4.5 % |
+| v3.2.7 | 594 ms | 291.1 MB | 2.6 % |
+| v3.2.8 | 591 ms | 291.4 MB | 2.3 % |
+
+v3.2.2 compiles once (expressions, choices and subprogram bodies at load), which is where the time drops twelve-fold; v3.2.5
+(packed values) and v3.2.7 (context per design) are where the memory drops.
 
 ## Case layout (v2)
 

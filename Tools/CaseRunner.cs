@@ -90,15 +90,16 @@ public sealed class CaseRunner(IKmilaRunner kmila, bool roundtrip)
     {
         var files = CaseSimulation.Read(v.SourcePaths);
         if (!roundtrip) return files;
+        var codec = Kmila.Shared.Services.BlockCodecs.For(v.Language)
+            ?? throw new NotSupportedException($"--roundtrip: {v.Language.DisplayName} has no block editor, so the {v.Language.Id} variant cannot go through it");
         // Block-editor round trip: a FAIL that passes without it is block-editor semantic drift.
         return files.Select(f =>
         {
-            var builder = new Kmila.Shared.Services.VhdlBlockBuilder();
-            var emitter = new Kmila.Shared.Services.VhdlBlockEmitter();
-            var emitted = emitter.Emit(builder.Build(f.Content));
-            r.RoundTripRaws += builder.LastRawCount;
-            r.RoundTripDiags += emitter.LastDiagnostics.Count;
-            return f with { Content = emitted };
+            var blocks = codec.ToBlocks(f.Content);
+            var emitted = codec.ToSource(blocks.WorkspaceJson);
+            r.RoundTripRaws += blocks.RawCount;
+            r.RoundTripDiags += emitted.Diagnostics.Count;
+            return f with { Content = emitted.Source };
         }).ToList();
     }
 }

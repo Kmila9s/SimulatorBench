@@ -50,8 +50,9 @@ public static class Program
                                      HasFlag(args, "--strict"),
                                      int.TryParse(ArgValue(args, "--timeout"), out var lutTimeout) ? lutTimeout : LutOracle.DefaultTimeoutSeconds,
                                      HasFlag(args, "--why"), ArgValue(args, "--ratchet"), ArgValue(args, "--detail")),
+            "perf" when PerfProbe.NeedsUntieredChild(HasFlag(args, "--tiered")) => await PerfProbe.RunUntieredAsync(args),
             "perf"            => await PerfProbe.RunAsync(ArgValue(args, "--cases") ?? Path.Combine(root, "Cases"), only,
-                                     int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 3, ArgValue(args, "--out"), ArgValue(args, "--check"),
+                                     int.TryParse(ArgValue(args, "--repeat"), out var rep) ? rep : 5, ArgValue(args, "--out"), ArgValue(args, "--check"),
                                      double.TryParse(ArgValue(args, "--tolerance"), System.Globalization.CultureInfo.InvariantCulture, out var tol) ? tol : 0.10),
             "report"          => ReportAccuracy(root),
             _                 => Unknown(args[0]),
@@ -417,7 +418,8 @@ public static class Program
               dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE] [--detail FILE]
               dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR] [--parallel N]
                                   (--dump: each case's history as text, to diff a changed hash; --parallel: N runs at a time, 0 = one per processor)
-              dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat N] [--out FILE] [--check FILE] [--tolerance 0.10]
+              dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat 5] [--out FILE] [--check FILE] [--tolerance 0.10] [--tiered]
+                                  (time with tiered compilation off unless --tiered: comparable between stages)
               dotnet run --project SimulatorBench -- report
 
             Flags:

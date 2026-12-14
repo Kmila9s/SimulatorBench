@@ -68,6 +68,31 @@ flowchart LR
 
 <sub>Las flechas van de un proyecto a lo que usa (referencias de proyecto). El recuadro resaltado es este repositorio.</sub>
 
+## Rendimiento (`perf`)
+
+`dotnet run -c Release -- perf` simula cada caso en proceso y da el tiempo y los bytes asignados por caso (`--out ARCHIVO` escribe
+una base, nunca encima de otra; `--check ARCHIVO` compara con una, `--tolerance` 10 % por omisión). Se relanza con
+`DOTNET_TieredCompilation=0` para medir código ya compilado desde la primera pasada (`--tiered` mide con niveles, como antes de
+v3.2.8), descarta una pasada de calentamiento y toma la mediana de 5. En un equipo cargado, comparar corridas intercaladas (A/B/A).
+
+El motor a lo largo de la Fase 2, medido sin niveles sobre los 149 casos de v3.2.8 (3 pasadas por corrida, tres rondas A/B/A en un mismo equipo, mediana; cada
+versión con su propio motor y TestKit, árboles desde sus tags):
+
+| Versión | Tiempo (149 casos) | Asignado | Dispersión A/B/A |
+|---|---:|---:|---:|
+| v3.2.0 | 7 249 ms | 500,4 MB | 1,5 % |
+| v3.2.1 | 7 255 ms | 502,3 MB | 0,5 % |
+| v3.2.2 | 592 ms | 325,4 MB | 1,9 % |
+| v3.2.3 | 542 ms | 324,0 MB | 2,9 % |
+| v3.2.4 | 556 ms | 324,0 MB | 3,3 % |
+| v3.2.5 | 586 ms | 308,7 MB | 0,5 % |
+| v3.2.6 | 602 ms | 329,3 MB | 4,5 % |
+| v3.2.7 | 594 ms | 291,1 MB | 2,6 % |
+| v3.2.8 | 591 ms | 291,4 MB | 2,3 % |
+
+v3.2.2 compila una vez (expresiones, opciones y cuerpos de subprogramas al cargar): ahí el tiempo baja doce veces; v3.2.5 (valores
+empaquetados) y v3.2.7 (contexto por diseño) son donde baja la memoria.
+
 ## Documentación
 
 - [Referencia técnica (arquitectura, API, historial de cambios)](docs/reference.md)
