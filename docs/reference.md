@@ -3,6 +3,8 @@
 GHDL-vs-Kmila accuracy harness. See `Documentacion/HANDOFF_simulator_bench_api.md`
 for the master plan.
 
+**Status 2026-12-13 (v3.2.8, end of Phase 2):** **149/149**, `known-gaps.json` empty, hashes identical to `Tests/baseline/2026-11-24-v320` in process and over HTTP. `shape`, `lutcheck --ratchet` and `ffcheck` against `Tests/baseline/2026-12-13-v328` (520 designs mapped by yosys, 29 outside `max(4, 0.5 × yosys)`, each with its cause in `lut-residual.tsv`). The LUT oracle now reads the memories: `ghdl synth`'s notes no longer end up in the Verilog.
+
 **Status 2026-11-24 (v3.2.0):** **149/149** with `known-gaps.json` empty: the engine counts time in ticks of whole femtoseconds, so `014-mux-sel` (`WAIT FOR 500 ps`) and `113-edges-det` (`HALF_PERIODE = 5.26315789474 ns`) match GHDL (G103). Golden master: `hash --check Tests/baseline/2026-11-24-v320/bench-kmila-vcd.sha256` (13 hashes changed from v3.1.9, all with event instants identical to GHDL; same in process and over HTTP).
 
 **Status 2026-11-22 (v3.1.9):** the bench simulates each **author's testbench verbatim** in Kmila and in GHDL and compares every testbench signal strictly: **147/149**. The 2 left (`014-mux-sel`, `113-edges-det`) are G103 — delays below 1 ns, deferred to Fase 2 — in `known-gaps.json`. This run is the golden master (`hash --check Tests/baseline/2026-11-22-v319/bench-kmila-vcd.sha256`, identical in process and over HTTP). The legacy re-implementations and `--legacy-source` are gone; `audit-synth` audits the author's DUT.
