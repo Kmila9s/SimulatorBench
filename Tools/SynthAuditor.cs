@@ -92,7 +92,7 @@ public static class SynthAuditor
                             Entity  = entity.Name,
                             Kind    = "SynthThrew",
                             Severity= "Error",
-                            Message = $"Synthesizer.Synthesize threw: {ex.GetType().Name}: {ex.Message}\nTRACE: {ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("Interpreter.Synthesis") || l.Contains("Interpreter.Repositories"))?.Trim()}",
+                            Message = $"Synthesizer.Synthesize threw: {ex.GetType().Name}: {ex.Message}\nTRACE: {ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("Interpreter.Synthesis") || l.Contains("Interpreter.Vhdl.Readers"))?.Trim()}",
                         });
                         continue;
                     }

@@ -78,7 +78,7 @@ public sealed class CaseRunner(IKmilaRunner kmila, bool roundtrip)
             return (r, golden);
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException or IOException or HttpRequestException
-                                   or Parser.Models.ParserException or Interpreter.Models.SimulationRuntimeException)
+                                   or Parser.Models.ParserException or Interpreter.Engine.Models.SimulationRuntimeException)
         {
             r.KmilaError ??= ex.Message;
             return (r, null);
