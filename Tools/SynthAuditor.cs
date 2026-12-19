@@ -77,12 +77,12 @@ public static class SynthAuditor
                     Files = variant.SourcePaths, Entry = variant.Entity, EntryIsExplicit = true, Elaborate = true,
                 });
                 design.ThrowIfFailed();
-                foreach (var entity in design.Top is { } top ? [top] : design.Entities)
+                foreach (var entity in design.TopUnit is { } top ? [top] : design.Units)
                 {
                     Netlist netlist;
                     try
                     {
-                        netlist = Synthesizer.Synthesize(design.Unit!.IrOf(entity));
+                        netlist = Synthesizer.Synthesize(entity.Design);
                     }
                     catch (Exception ex)
                     {

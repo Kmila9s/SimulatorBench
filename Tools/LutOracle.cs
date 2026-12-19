@@ -58,7 +58,7 @@ public static partial class LutOracle
             }
             catch (Exception e) { entries.Add(new Entry(item.Key, $"{e.GetType().Name}: {OneLine(e.Message)}", item.Files, "") { Yosys = "n/a:kmila-load" }); continue; }
 
-            foreach (var entity in design.Entities.Where(e => e.Architecture is not null && e.Ports.Count > 0))
+            foreach (var entity in design.Units.Where(u => u.HasBody && u.PortCount > 0))
             {
                 string key = $"{item.Key}/{entity.Name}";
                 string kmila;

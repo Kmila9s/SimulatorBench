@@ -78,10 +78,10 @@ public static class ShapeSnapshot
         if (analysed.FirstOrDefault(a => a.Unit.Error is not null) is { Unit.Error: { } error } broken)
             throw new InvalidDataException($"{folder}: {Path.GetFileName(broken.File)} does not analyse ({error.Message}), so its top cannot be told", error);
         var instantiated = analysed
-            .SelectMany(a => a.Unit.Entities.Where(e => e.Architecture is not null).SelectMany(e => a.Unit.IrOf(e).Instances))
+            .SelectMany(a => a.Unit.Units.Where(u => u.HasBody).SelectMany(u => u.Design.Instances))
             .Select(i => i.Unit).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var tops = analysed
-            .SelectMany(a => a.Unit.Entities.Where(e => e.Architecture is not null && !instantiated.Contains(e.Name)).Select(e => (a.File, e.Name)))
+            .SelectMany(a => a.Unit.Units.Where(u => u.HasBody && !instantiated.Contains(u.Name)).Select(u => (a.File, u.Name)))
             // An entity a file's parse also lists (its body is in a companion) counts once, at its own file when there is one.
             .OrderBy(t => string.Equals(Path.GetFileNameWithoutExtension(t.File), t.Name, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();

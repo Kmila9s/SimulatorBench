@@ -34,7 +34,7 @@ public static partial class GhdlFlipFlopOracle
             }
             catch (Exception e) { rows.Add($"{item.Key}\tn/a:kmila-load\t{e.GetType().Name}: {OneLine(e.Message)}"); continue; }
 
-            foreach (var entity in design.Entities.Where(e => e.Architecture is not null && e.Ports.Count > 0))
+            foreach (var entity in design.Units.Where(u => u.HasBody && u.PortCount > 0))
             {
                 string key = $"{item.Key}/{entity.Name}";
                 string kmila;
