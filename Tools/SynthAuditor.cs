@@ -77,12 +77,12 @@ public static class SynthAuditor
                     Files = variant.SourcePaths, Entry = variant.Entity, EntryIsExplicit = true, Elaborate = true,
                 });
                 design.ThrowIfFailed();
-                foreach (var entity in design.Top is { } top ? [top] : design.Entities)
+                foreach (var entity in design.TopUnit is { } top ? [top] : design.Units)
                 {
                     Netlist netlist;
                     try
                     {
-                        netlist = Synthesizer.Synthesize(design.Unit!.IrOf(entity));
+                        netlist = Synthesizer.Synthesize(entity.Design);
                     }
                     catch (Exception ex)
                     {
@@ -92,7 +92,7 @@ public static class SynthAuditor
                             Entity  = entity.Name,
                             Kind    = "SynthThrew",
                             Severity= "Error",
-                            Message = $"Synthesizer.Synthesize threw: {ex.GetType().Name}: {ex.Message}\nTRACE: {ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("Interpreter.Synthesis") || l.Contains("Interpreter.Repositories"))?.Trim()}",
+                            Message = $"Synthesizer.Synthesize threw: {ex.GetType().Name}: {ex.Message}\nTRACE: {ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("Interpreter.Synthesis") || l.Contains("Interpreter.Vhdl.Readers"))?.Trim()}",
                         });
                         continue;
                     }
