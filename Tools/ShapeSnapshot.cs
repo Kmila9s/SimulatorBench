@@ -77,15 +77,16 @@ public static class ShapeSnapshot
         var analysed = Frontends.ForSources(files).AnalyzeEach(files);
         if (analysed.FirstOrDefault(a => a.Unit.Error is not null) is { Unit.Error: { } error } broken)
             throw new InvalidDataException($"{folder}: {Path.GetFileName(broken.File)} does not analyse ({error.Message}), so its top cannot be told", error);
+        var names = HdlLanguages.NamesOf(files.Select(HdlLanguages.FromPath).OfType<HdlLanguage>());   // G45
         var instantiated = analysed
             .SelectMany(a => a.Unit.Units.Where(u => u.HasBody).SelectMany(u => u.Design.Instances))
-            .Select(i => i.Unit).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(i => i.Unit).ToHashSet(names.Comparer);
         var tops = analysed
             .SelectMany(a => a.Unit.Units.Where(u => u.HasBody && !instantiated.Contains(u.Name)).Select(u => (a.File, u.Name)))
             // An entity a file's parse also lists (its body is in a companion) counts once, at its own file when there is one.
-            .OrderBy(t => string.Equals(Path.GetFileNameWithoutExtension(t.File), t.Name, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        if (tops is [var top] && string.Equals(Path.GetFileNameWithoutExtension(top.File), top.Name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => names.Same(Path.GetFileNameWithoutExtension(t.File), t.Name) ? 0 : 1)
+            .DistinctBy(t => t.Name, names.Comparer).ToList();
+        if (tops is [var top] && names.Same(Path.GetFileNameWithoutExtension(top.File), top.Name))
             return top.Name;
         throw new InvalidDataException(tops.Count == 1
             ? $"{folder}: the top \"{tops[0].Name}\" is declared in {Path.GetFileName(tops[0].File)}; it must be in a file named after it ({tops[0].Name}.vhd), the file the load parses"
