@@ -42,6 +42,7 @@ public static class Program
             "audit-synth"     => AuditSynth(root, only),
             "shape"           => ShapeSnapshot.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"),
                                      ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
+            "irdump"          => IrDump.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), ArgValue(args, "--baseline-dump")),
             "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
                                      only, ArgValue(args, "--out"), HasFlag(args, "--strict")),
             "lutcheck"        => await LutOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root).Concat(ShapeSnapshot.Retained(root)),
@@ -418,6 +419,7 @@ public static class Program
               dotnet run --project SimulatorBench -- lutcheck [--fixtures] [--only KEY] [--out FILE] [--from FILE] [--tolerance 0.5] [--strict] [--timeout 300] [--why] [--ratchet FILE] [--detail FILE]
               dotnet run --project SimulatorBench -- trace [--cases DIR] [--only ID] [--check FILE | --write FILE] [--dump DIR] [--parallel N]
                                   (--dump: each case's history as text, to diff a changed hash; --parallel: N runs at a time, 0 = one per processor)
+              dotnet run --project SimulatorBench -- irdump [--only KEY] [--check FILE] [--write FILE] [--dump DIR] [--baseline-dump DIR]
               dotnet run --project SimulatorBench -- perf [--cases DIR] [--only ID] [--repeat 5] [--out FILE] [--check FILE] [--tolerance 0.10] [--tiered]
                                   (time with tiered compilation off unless --tiered: comparable between stages)
               dotnet run --project SimulatorBench -- report
@@ -436,6 +438,12 @@ public static class Program
               --roundtrip         Push each case's sources through the block editor
                                   (VhdlBlockBuilder + VhdlBlockEmitter) first: a FAIL means
                                   the round trip altered simulation semantics.
+
+            irdump:
+              The public IR of every design of the shape corpus and the synthesis fixtures
+              (signals, processes, sensitivity, statements, expression trees, instances,
+              subprograms) as canonical text, hashed per design: an IR refactor that keeps
+              what the IR describes gives 0 differences (v3.3.1).
 
             shape:
               The shape of every design outside simulation — synthesized netlist (canonical:
