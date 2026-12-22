@@ -16,7 +16,6 @@ public static partial class GhdlFlipFlopOracle
 {
     public static async Task<int> RunAsync(IEnumerable<ShapeSnapshot.Item> corpus, string? only, string? output, bool strict)
     {
-        var ghdl = new GhdlReferenceSimulator();
         var rows = new List<string> { "key\tghdl\tkmila" };
         int compared = 0, differ = 0;
         var differences = new List<string>();
@@ -24,9 +23,11 @@ public static partial class GhdlFlipFlopOracle
         {
             if (only != null && !item.Key.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             DesignResult design;
+            IHdlFrontend frontend;
             try
             {
-                design = Frontends.For(HdlLanguages.Vhdl).LoadDesign(new DesignRequest
+                frontend = Frontends.ForSources(item.Files);
+                design = frontend.LoadDesign(new DesignRequest
                 {
                     Files = item.Files, Entry = item.Entry, EntryIsExplicit = item.Entry is not null,
                 });
@@ -40,18 +41,23 @@ public static partial class GhdlFlipFlopOracle
                 string kmila;
                 try { kmila = DesignShape.FlipFlops(entity, design).ToString(); }
                 catch (Exception e) { kmila = $"error:{e.GetType().Name}: {OneLine(e.Message)}"; }
-                var (raw, log) = await ghdl.SynthAsync(item.Files, entity.Name);
-                if (raw is null) { rows.Add($"{key}\tn/a:ghdl: {FirstError(log)}\t{kmila}"); continue; }
+                if (ReferenceSimulators.SynthesizerFor(frontend.Language) is not { } synth)
+                {
+                    rows.Add($"{key}\tn/a:no reference synthesizer for {frontend.Language.Id}\t{kmila}");
+                    continue;
+                }
+                var (raw, log) = await synth.SynthRawAsync(item.Files, entity.Name);
+                if (raw is null) { rows.Add($"{key}\tn/a:{synth.ToolName}: {FirstError(log)}\t{kmila}"); continue; }
                 int bits = RegisterBits(raw);
                 compared++;
-                if (bits.ToString() != kmila) { differ++; differences.Add($"  {key}: ghdl synth {bits} register bit(s), Kmila {kmila}"); }
+                if (bits.ToString() != kmila) { differ++; differences.Add($"  {key}: {synth.ToolName} synth {bits} register bit(s), Kmila {kmila}"); }
                 rows.Add($"{key}\t{bits}\t{kmila}");
             }
         }
         if (output != null) File.WriteAllLines(output, rows);
         else foreach (var r in rows) Console.WriteLine(r);
         foreach (var d in differences) Console.WriteLine(d);
-        Console.WriteLine($"[ffcheck] {compared} designs synthesized by GHDL, {differ} with a different register count");
+        Console.WriteLine($"[ffcheck] {compared} designs synthesized by the reference synthesizer, {differ} with a different register count");
         return strict && differ > 0 ? 1 : 0;
     }
 
