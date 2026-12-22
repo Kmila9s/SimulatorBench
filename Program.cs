@@ -42,7 +42,7 @@ public static class Program
             "audit-synth"     => AuditSynth(root, only),
             "shape"           => ShapeSnapshot.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"),
                                      ArgValue(args, "--dump"), ArgValue(args, "--explained"), ArgValue(args, "--summary"), ArgValue(args, "--skip"), ArgValue(args, "--baseline-dump")),
-            "vcdheader"       => VcdHeader.Run(root, ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases"),
+            "vcdheader"       => await VcdHeader.RunAsync(root, ArgValue(args, "--fixtures") ?? Path.Combine(root, "..", "Tests", "Unit", "Kmila.Shared.Tests", "Fixtures", "Cases"),
                                      only, HasFlag(args, "--check")),
             "irdump"          => IrDump.Run(root, only, ArgValue(args, "--check"), ArgValue(args, "--write"), ArgValue(args, "--dump"), ArgValue(args, "--baseline-dump")),
             "ffcheck"         => await GhdlFlipFlopOracle.RunAsync(HasFlag(args, "--fixtures") ? ShapeSnapshot.SynthesisFixtures(root) : ShapeSnapshot.Corpus(root),
