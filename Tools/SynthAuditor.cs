@@ -54,16 +54,14 @@ public static class SynthAuditor
             BenchRoot = benchRoot
         };
 
-        foreach (var loaded in CaseLoader.LoadAll(casesRoot))
+        // Every variant of every case: the author's DUT (the variant's entity, elaborated from its reference sources, as the
+        // simulation reads it), keyed by VariantKey (the VHDL variant keeps the case's id).
+        var variants = CaseLoader.LoadAll(casesRoot).SelectMany(l => l.Variants.Languages.OrderBy(lang => lang.Id, StringComparer.Ordinal)
+            .Select(lang => (Loaded: l, Variant: l.Variants.For(lang)!, CaseId: VariantKey.Of(l.Spec.Id, lang))));
+        foreach (var (loaded, variant, caseId) in variants)
         {
-            var caseId = loaded.Spec.Id;
-            if (only != null && !string.Equals(only, caseId, StringComparison.OrdinalIgnoreCase))
+            if (only != null && !string.Equals(only, loaded.Spec.Id, StringComparison.OrdinalIgnoreCase))
                 continue;
-
-            // The synthesizer reads VHDL: audit the author's DUT (the VHDL variant's entity,
-            // elaborated from its reference sources, as the simulation reads it).
-            // The VHDL variant of each case: the report keys carry no language yet; per-language keys come with a second language (Fase 3).
-            if (loaded.Variants.For(HdlLanguages.Vhdl) is not { } variant) continue;
 
             // Synth diagnostic kinds the case declares as permanent (demoted to Info).
             var expected = new HashSet<string>(loaded.Spec.ExpectedSynthDiagnostics, StringComparer.OrdinalIgnoreCase);

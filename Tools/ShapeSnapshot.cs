@@ -20,26 +20,26 @@ public static class ShapeSnapshot
     public sealed record Item(string Key, IReadOnlyList<string> Files, string? Entry);
 
     /// <summary>
-    /// The corpus: the bench cases (the VHDL variant's sources, the author's DUT as top), the
-    /// practice solutions, the CLI golden designs and the <c>Interpreter/vhdl_projects</c> files.
+    /// The corpus: the bench cases (each variant's sources, the author's DUT as top; <see cref="VariantKey"/>), the
+    /// practice solutions, the CLI golden designs and the <c>Interpreter/vhdl_projects</c> files (every supported language's sources).
     /// </summary>
     public static IEnumerable<Item> Corpus(string benchRoot)
     {
         string repo = Path.GetFullPath(Path.Combine(benchRoot, ".."));
         foreach (var c in CaseLoader.FindAll(Path.Combine(benchRoot, "Cases")))
-            // The VHDL corpus: its keys carry no language yet (bench/<id>); per-language keys come with a second language (Fase 3).
-            if (c.Variants.For(HdlLanguages.Vhdl) is { } v)
-                yield return new Item($"bench/{c.Spec.Id}", v.SourcePaths, v.Entity);
+            foreach (var language in c.Variants.Languages.OrderBy(l => l.Id, StringComparer.Ordinal))
+                if (c.Variants.For(language) is { } v)
+                    yield return new Item(VariantKey.Of($"bench/{c.Spec.Id}", language), v.SourcePaths, v.Entity);
 
         if (SharedContentPaths.Find("Practice") is { } practice)
-            foreach (var (id, folder, solution) in PracticeSolutions(Path.Combine(practice, "manifest.json")))
-                yield return new Item($"practice/{id}", [Path.Combine(practice, folder, solution)], null);
+            foreach (var (id, language, folder, solution) in PracticeSolutions(Path.Combine(practice, "manifest.json")))
+                yield return new Item(VariantKey.Of($"practice/{id}", language), [Path.Combine(practice, folder, solution)], null);
 
-        foreach (var f in Directory.EnumerateFiles(Path.Combine(repo, "Tests", "baseline", "cli-designs"), "*.vhd*").Order(StringComparer.Ordinal))
+        foreach (var f in VariantKey.Sources(Path.Combine(repo, "Tests", "baseline", "cli-designs")))
             yield return new Item($"cli/{Path.GetFileNameWithoutExtension(f)}", [f], null);
 
         string projects = Path.Combine(repo, "Interpreter", "vhdl_projects");
-        foreach (var f in Directory.EnumerateFiles(projects, "*.vhd*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        foreach (var f in VariantKey.Sources(projects, SearchOption.AllDirectories))
             yield return new Item($"projects/{Path.GetRelativePath(projects, f).Replace('\\', '/')}", [f], null);
     }
 
@@ -56,11 +56,11 @@ public static class ShapeSnapshot
         foreach (var category in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
         {
             string name = Path.GetFileName(category);
-            foreach (var f in Directory.EnumerateFiles(category, "*.vhd*").Order(StringComparer.Ordinal))
+            foreach (var f in VariantKey.Sources(category))
                 yield return new Item($"retained/{name}/{Path.GetFileNameWithoutExtension(f)}", [f], null);
             foreach (var d in Directory.EnumerateDirectories(category).Order(StringComparer.Ordinal))
             {
-                string[] files = [.. Directory.EnumerateFiles(d, "*.vhd*").Order(StringComparer.Ordinal)];
+                string[] files = [.. VariantKey.Sources(d)];
                 yield return new Item($"retained/{name}/{Path.GetFileName(d)}", files, RetainedTop(d, files));
             }
         }
@@ -77,18 +77,19 @@ public static class ShapeSnapshot
         var analysed = Frontends.ForSources(files).AnalyzeEach(files);
         if (analysed.FirstOrDefault(a => a.Unit.Error is not null) is { Unit.Error: { } error } broken)
             throw new InvalidDataException($"{folder}: {Path.GetFileName(broken.File)} does not analyse ({error.Message}), so its top cannot be told", error);
+        var names = HdlLanguages.NamesOf(files.Select(HdlLanguages.FromPath).OfType<HdlLanguage>());   // G45
         var instantiated = analysed
             .SelectMany(a => a.Unit.Units.Where(u => u.HasBody).SelectMany(u => u.Design.Instances))
-            .Select(i => i.Unit).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(i => i.Unit).ToHashSet(names.Comparer);
         var tops = analysed
             .SelectMany(a => a.Unit.Units.Where(u => u.HasBody && !instantiated.Contains(u.Name)).Select(u => (a.File, u.Name)))
             // An entity a file's parse also lists (its body is in a companion) counts once, at its own file when there is one.
-            .OrderBy(t => string.Equals(Path.GetFileNameWithoutExtension(t.File), t.Name, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        if (tops is [var top] && string.Equals(Path.GetFileNameWithoutExtension(top.File), top.Name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => names.Same(Path.GetFileNameWithoutExtension(t.File), t.Name) ? 0 : 1)
+            .DistinctBy(t => t.Name, names.Comparer).ToList();
+        if (tops is [var top] && names.Same(Path.GetFileNameWithoutExtension(top.File), top.Name))
             return top.Name;
         throw new InvalidDataException(tops.Count == 1
-            ? $"{folder}: the top \"{tops[0].Name}\" is declared in {Path.GetFileName(tops[0].File)}; it must be in a file named after it ({tops[0].Name}.vhd), the file the load parses"
+            ? $"{folder}: the top \"{tops[0].Name}\" is declared in {Path.GetFileName(tops[0].File)}; it must be in a file named after it ({tops[0].Name}{Path.GetExtension(tops[0].File)}), the file the load parses"
             : $"{folder}: a multi-file retained design needs exactly one top — an entity with a body that no unit of the folder " +
               $"instantiates; found {(tops.Count == 0 ? "none" : string.Join(", ", tops.Select(t => $"{t.Name} ({Path.GetFileName(t.File)})")))} " +
               $"among {string.Join(", ", files.Select(Path.GetFileName))}");
@@ -103,23 +104,24 @@ public static class ShapeSnapshot
         string dir = Path.GetFullPath(Path.Combine(benchRoot, "..", "Tests", "Unit", "Kmila.Engine.Tests", "Fixtures", "Synthesis"));
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"the synthesis fixtures are not at {dir} (Tests must be a sibling of SimulatorBench)");
-        foreach (var f in Directory.EnumerateFiles(dir, "*.vhd*").Order(StringComparer.Ordinal))
+        foreach (var f in VariantKey.Sources(dir))
             yield return new Item($"fixtures/{Path.GetFileNameWithoutExtension(f)}", [f], null);
     }
 
-    /// <summary>Each exercise's id, folder and VHDL solution file, read from the practice manifest.</summary>
-    private static IEnumerable<(string Id, string Folder, string Solution)> PracticeSolutions(string manifest)
+    /// <summary>Each exercise's id, and the language, folder and solution file of each of its variants, read from the practice manifest.</summary>
+    private static IEnumerable<(string Id, HdlLanguage Language, string Folder, string Solution)> PracticeSolutions(string manifest)
     {
-        var found = new List<(string, string, string)>();
+        var found = new List<(string, HdlLanguage, string, string)>();
         void Walk(JsonElement e)
         {
             if (e.ValueKind == JsonValueKind.Object)
             {
                 if (e.TryGetProperty("id", out var id) && e.TryGetProperty("folder", out var folder)
-                    && e.TryGetProperty("variants", out var variants) && variants.TryGetProperty("vhdl", out var vhdl)
-                    && vhdl.TryGetProperty("solution", out var sol))
+                    && e.TryGetProperty("variants", out var variants) && variants.ValueKind == JsonValueKind.Object)
                 {
-                    found.Add((id.GetString()!, folder.GetString()!, sol.GetString()!));
+                    foreach (var variant in variants.EnumerateObject().OrderBy(v => v.Name, StringComparer.Ordinal))
+                        if (HdlRegistry.Default.FromId(variant.Name) is { } language && variant.Value.TryGetProperty("solution", out var sol))
+                            found.Add((id.GetString()!, language, folder.GetString()!, sol.GetString()!));
                     return;
                 }
                 foreach (var p in e.EnumerateObject()) Walk(p.Value);
