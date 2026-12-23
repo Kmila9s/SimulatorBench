@@ -11,6 +11,8 @@ include:
       file: '/ghdl.yml'
     - project: 'kmila-9s/ci-templates'
       file: '/yosys.yml'
+    - project: 'kmila-9s/ci-templates'
+      file: '/siblings.yml'
 
 stages:
     - test
@@ -19,16 +21,16 @@ stages:
 
 variables:
     GIT_DEPTH: "20"
+    # Every job's siblings (ci-templates/siblings.yml); Core holds the IR and the engine since v3.3.3 N1.
+    SIBLINGS: "Core Parser LibraryCompiler Interpreter TimeMachine Debugger Tests Kmila"
 
 bench:
     stage: test
     extends: .ghdl-6
     script:
-        # Siblings at the layout the ProjectReferences expect (../App/Kmila, ../<engine repo>)
-        # plus Tests (golden-master baselines and the unit-test fixture cases).
-        - rm -rf ../Parser ../LibraryCompiler ../Interpreter ../TimeMachine ../Debugger ../App ../Tests
-        - for r in Parser LibraryCompiler Interpreter TimeMachine Debugger Tests; do git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/$r.git" ../$r; done
-        - mkdir -p ../App && git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/Kmila.git" ../App/Kmila
+        # Siblings at the layout the ProjectReferences expect (../App/Kmila, ../<engine repo>) plus Tests (golden-master
+        # baselines and the unit-test fixture cases): ci-templates/siblings.yml, $SIBLINGS below.
+        - !reference [.clone-siblings, script]
         - dotnet build -c Release -p:TargetFrameworks=net10.0
         # Golden master: the reference sources unmodified (each author's testbench),
         # ratcheted by known-gaps.json, and the VCD hashes equal the newest dated
@@ -58,9 +60,7 @@ lutcheck:
     # AudioProcessor map): the job ends within this; the default 1 h was too short.
     timeout: 2h
     script:
-        - rm -rf ../Parser ../LibraryCompiler ../Interpreter ../TimeMachine ../Debugger ../App ../Tests
-        - for r in Parser LibraryCompiler Interpreter TimeMachine Debugger Tests; do git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/$r.git" ../$r; done
-        - mkdir -p ../App && git clone --depth 20 "http://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:8083/${CI_PROJECT_NAMESPACE}/Kmila.git" ../App/Kmila
+        - !reference [.clone-siblings, script]
         - dotnet build -c Release -p:TargetFrameworks=net10.0
         - LUT_BASELINE=$(ls ../Tests/baseline/*/oracle-lut.tsv | sort | tail -1)
         - dotnet run -c Release --no-build -- lutcheck --timeout 900 --out oracle-lut.tsv --ratchet "$LUT_BASELINE" --detail lut-detail.tsv
